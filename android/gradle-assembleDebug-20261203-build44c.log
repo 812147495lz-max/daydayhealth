@@ -1,0 +1,293 @@
+==== build 44c (gradle retry #2) start Thu Dec  3 16:06:16 CST 2026 ====
+deleting stale daemon registry daemon/9.4.1 (killed daemon leftovers)
+Skip version 1.9.20
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.4.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+running pre-build command: swift build --triple arm64-apple-ios --sdk /Applications/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.0.sdk --package-path /Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android
+Building for debugging...
+[Computing dependencies]
+[3 / 35]
+[4 / 30] WhaleBrainProbe
+[6 / 32] WhaleBrainProbe
+[6 / 32] DayDayHealth-1-0-2-Android_WhaleBrainProbe
+2026-12-03 16:06:26.332 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.339 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.346 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.350 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.351 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.351 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.351 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.357 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.362 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.364 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.368 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.374 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.375 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.377 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.381 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.386 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.393 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.401 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.405 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.413 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.421 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.422 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.422 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.433 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.440 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.445 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.447 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.450 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.455 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.457 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.464 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.466 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.470 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.471 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.479 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.480 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.484 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.491 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.501 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.502 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.508 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+2026-12-03 16:06:26.519 AssetCatalogAgent-AssetRuntime[71649:7274749] Symbol image file 'file:///Users/assummarry/Desktop/%E5%81%A5%E8%BA%AB/%E5%81%A5%E5%BA%B7%E7%AE%A1%E5%AE%B6-%E5%AE%89%E5%8D%93/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets/calendar.badge.clock.symbolset/symbol.svg' is missing a baseline guide for Baseline-S 
+/* com.apple.actool.errors */
+error: Symbol image file 'file:///Users/assummarry/Desktop/%E5%81%A5%E8%BA%AB/%E5%81%A5%E5%BA%B7%E7%AE%A1%E5%AE%B6-%E5%AE%89%E5%8D%93/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets/calendar.badge.clock.symbolset/symbol.svg' is missing a baseline guide for Baseline-S 
+/* com.apple.actool.document.errors */
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./doc.text.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’doc.text‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./bell.badge.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’bell.badge‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./bubble.left.and.bubble.right.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’bubble.left.and.bubble.right‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./arrow.up.left.and.arrow.down.right.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’arrow.up.left.and.arrow.down.right‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./clock.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’clock‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./gear.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’gear‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./calendar.badge.clock.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’calendar.badge.clock‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./hand.raised.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’hand.raised‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./chart.xyaxis.line.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’chart.xyaxis.line‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./line.diagonal.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’line.diagonal‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./square.and.pencil.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’square.and.pencil‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./sparkles.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’sparkles‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./heart.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’heart‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./folder.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’folder‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./photo.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’photo‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./bubble.left.and.text.bubble.right.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’bubble.left.and.text.bubble.right‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./xmark.circle.fill.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’xmark.circle.fill‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./arrow.clockwise.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’arrow.clockwise‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./list.bullet.rectangle.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’list.bullet.rectangle‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./clock.arrow.circlepath.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’clock.arrow.circlepath‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./figure.strengthtraining.traditional.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’figure.strengthtraining.traditional‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./cross.case.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’cross.case‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./heart.text.square.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’heart.text.square‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./target.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’target‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./externaldrive.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’externaldrive‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./fork.knife.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’fork.knife‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./moon.stars.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’moon.stars‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./arrow.up.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’arrow.up‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./doc.text.viewfinder.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’doc.text.viewfinder‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./exclamationmark.circle.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’exclamationmark.circle‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./line.3.horizontal.decrease.circle.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’line.3.horizontal.decrease.circle‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./scalemass.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’scalemass‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./photo.on.rectangle.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’photo.on.rectangle‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./lungs.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’lungs‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./water.waves.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’water.waves‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./figure.walk.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’figure.walk‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./dumbbell.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’dumbbell‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./bell.slash.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’bell.slash‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./arrow.up.circle.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’arrow.up.circle‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./bell.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’bell‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets:./figure.run.symbolset/[universal][][][]: error: The SVG file provided for the symbol image set ’figure.run‘ is not suitable: Symbol image file '(null)' is missing a baseline guide for Baseline-S 
+/* com.apple.actool.compilation-results */
+/Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/.build/out/Intermediates.noindex/DayDayHealth-1-0-2-Android.build/Debug-iphoneos/DayDayHealth-1-0-2-Android_WhaleBrainProbe-b.build/assetcatalog_generated_info.plist_thinned
+
+error: CompileAssetCatalogVariant thinned /Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/.build/out/Products/Debug-iphoneos/DayDayHealth-1-0-2-Android_WhaleBrainProbe.bundle /Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets /Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/Assets.xcassets /Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/Module.xcassets failed with a nonzero exit code. Command line:     cd /Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android
+    /Applications/Xcode.app/Contents/Developer/usr/bin/actool /Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/AndroidSymbols.xcassets /Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/Assets.xcassets /Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/Sources/WhaleBrainProbe/Resources/Module.xcassets --compile /Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/.build/out/Intermediates.noindex/DayDayHealth-1-0-2-Android.build/Debug-iphoneos/DayDayHealth-1-0-2-Android_WhaleBrainProbe-b.build/assetcatalog_output/thinned --output-format human-readable-text --notices --warnings --export-dependency-info /Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/.build/out/Intermediates.noindex/DayDayHealth-1-0-2-Android.build/Debug-iphoneos/DayDayHealth-1-0-2-Android_WhaleBrainProbe-b.build/assetcatalog_dependencies_thinned --output-partial-info-plist /Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/.build/out/Intermediates.noindex/DayDayHealth-1-0-2-Android.build/Debug-iphoneos/DayDayHealth-1-0-2-Android_WhaleBrainProbe-b.build/assetcatalog_generated_info.plist_thinned --compress-pngs --enable-on-demand-resources NO --development-region en --target-device iphone --target-device ipad --minimum-deployment-target 17.0 --platform iphoneos
+error: Build failed
+> Task :skip-plugins:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :skip-plugins:compileKotlin UP-TO-DATE
+> Task :skip-plugins:compileJava NO-SOURCE
+> Task :skip-plugins:pluginDescriptors UP-TO-DATE
+> Task :skip-plugins:processResources UP-TO-DATE
+> Task :skip-plugins:classes UP-TO-DATE
+> Task :skip-plugins:jar UP-TO-DATE
+
+The Kotlin Gradle plugin was loaded multiple times in different subprojects, which is not supported and may break the build. 
+This might happen in subprojects that apply the Kotlin plugins with the Gradle 'plugins { ... }' DSL if they specify explicit versions, even if the versions are equal.
+Please add the Kotlin plugin to the common parent project or the root project, then remove the versions in the subprojects.
+If the parent project does not need the plugin, add 'apply false' to the plugin line.
+See: https://docs.gradle.org/current/userguide/plugins.html#sec:subprojects_plugins_dsl
+The Kotlin plugin was loaded in the following projects: ':SkipUI', ':WhaleBrainProbe'
+
+The Kotlin Gradle plugin was loaded multiple times in different subprojects, which is not supported and may break the build. 
+This might happen in subprojects that apply the Kotlin plugins with the Gradle 'plugins { ... }' DSL if they specify explicit versions, even if the versions are equal.
+Please add the Kotlin plugin to the common parent project or the root project, then remove the versions in the subprojects.
+If the parent project does not need the plugin, add 'apply false' to the plugin line.
+See: https://docs.gradle.org/current/userguide/plugins.html#sec:subprojects_plugins_dsl
+The Kotlin plugin was loaded in the following projects: ':app', ':SkipUI', ':WhaleBrainProbe'
+> Task :skipstone:SkipUI:preBuild UP-TO-DATE
+> Task :skipstone:SkipUI:preDebugBuild UP-TO-DATE
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :skipstone:SkipUI:processDebugNavigationResources UP-TO-DATE
+> Task :skipstone:SkipLib:preBuild UP-TO-DATE
+> Task :skipstone:SkipLib:preDebugBuild UP-TO-DATE
+> Task :skipstone:SkipLib:processDebugNavigationResources UP-TO-DATE
+> Task :app:generateDebugBuildConfig UP-TO-DATE
+> Task :skipstone:SkipFoundation:preBuild UP-TO-DATE
+> Task :skipstone:SkipFoundation:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :skipstone:SkipFoundation:processDebugNavigationResources UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:preBuild UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:preDebugBuild UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:processDebugNavigationResources UP-TO-DATE
+> Task :skipstone:SkipModel:preBuild UP-TO-DATE
+> Task :skipstone:SkipModel:preDebugBuild UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :skipstone:SkipModel:processDebugNavigationResources UP-TO-DATE
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :skipstone:SkipLib:generateDebugResources UP-TO-DATE
+> Task :skipstone:SkipLib:packageDebugResources UP-TO-DATE
+> Task :skipstone:SkipLib:parseDebugLocalResources UP-TO-DATE
+> Task :skipstone:SkipLib:generateDebugRFile UP-TO-DATE
+> Task :app:processDebugNavigationResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:generateDebugRFile UP-TO-DATE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:generateDebugGlobalSynthetics UP-TO-DATE
+> Task :app:checkDebugDuplicateClasses UP-TO-DATE
+> Task :app:desugarDebugFileDependencies UP-TO-DATE
+> Task :app:mergeExtDexDebug UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :skipstone:SkipLib:compileDebugKotlin UP-TO-DATE
+> Task :app:compileDebugNavigationResources UP-TO-DATE
+> Task :skipstone:SkipLib:javaPreCompileDebug UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :skipstone:SkipLib:compileDebugJavaWithJavac NO-SOURCE
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :app:mergeDebugJniLibFolders UP-TO-DATE
+> Task :app:validateSigningDebug UP-TO-DATE
+> Task :skipstone:SkipLib:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :app:writeDebugAppMetadata UP-TO-DATE
+> Task :app:writeDebugSigningConfigVersions UP-TO-DATE
+> Task :skipstone:SkipFoundation:generateDebugResources UP-TO-DATE
+> Task :skipstone:SkipFoundation:packageDebugResources UP-TO-DATE
+> Task :skipstone:SkipFoundation:parseDebugLocalResources UP-TO-DATE
+> Task :skipstone:SkipFoundation:generateDebugRFile UP-TO-DATE
+> Task :skipstone:SkipFoundation:compileDebugKotlin UP-TO-DATE
+> Task :skipstone:SkipFoundation:javaPreCompileDebug UP-TO-DATE
+> Task :skipstone:SkipFoundation:compileDebugJavaWithJavac NO-SOURCE
+> Task :skipstone:SkipFoundation:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :skipstone:SkipModel:generateDebugResources UP-TO-DATE
+> Task :skipstone:SkipModel:packageDebugResources UP-TO-DATE
+> Task :skipstone:SkipModel:parseDebugLocalResources UP-TO-DATE
+> Task :skipstone:SkipModel:generateDebugRFile UP-TO-DATE
+> Task :skipstone:SkipModel:compileDebugKotlin UP-TO-DATE
+> Task :skipstone:SkipModel:javaPreCompileDebug UP-TO-DATE
+> Task :skipstone:SkipModel:compileDebugJavaWithJavac NO-SOURCE
+> Task :skipstone:SkipModel:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :skipstone:SkipUI:generateDebugResources UP-TO-DATE
+> Task :skipstone:SkipUI:packageDebugResources UP-TO-DATE
+> Task :skipstone:SkipUI:parseDebugLocalResources UP-TO-DATE
+> Task :skipstone:SkipUI:generateDebugRFile UP-TO-DATE
+> Task :skipstone:SkipUI:compileDebugKotlin UP-TO-DATE
+> Task :skipstone:SkipUI:javaPreCompileDebug UP-TO-DATE
+> Task :skipstone:SkipUI:compileDebugJavaWithJavac NO-SOURCE
+> Task :skipstone:SkipUI:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:generateDebugResources UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:packageDebugResources UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:parseDebugLocalResources UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:generateDebugRFile UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:javaPreCompileDebug UP-TO-DATE
+> Task :skipstone:SkipLib:generateDebugAssets UP-TO-DATE
+> Task :skipstone:SkipLib:mergeDebugAssets UP-TO-DATE
+> Task :skipstone:SkipFoundation:generateDebugAssets UP-TO-DATE
+> Task :skipstone:SkipFoundation:mergeDebugAssets UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:generateDebugAssets UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:mergeDebugAssets
+> Task :skipstone:SkipUI:generateDebugAssets UP-TO-DATE
+> Task :skipstone:SkipUI:mergeDebugAssets UP-TO-DATE
+> Task :skipstone:SkipModel:generateDebugAssets UP-TO-DATE
+> Task :skipstone:SkipModel:mergeDebugAssets UP-TO-DATE
+> Task :skipstone:SkipUI:processDebugJavaRes UP-TO-DATE
+> Task :skipstone:SkipModel:processDebugJavaRes UP-TO-DATE
+> Task :skipstone:SkipLib:processDebugJavaRes UP-TO-DATE
+> Task :skipstone:SkipFoundation:processDebugJavaRes UP-TO-DATE
+> Task :app:mergeDebugAssets
+> Task :app:compressDebugAssets
+> Task :skipstone:SkipUI:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :skipstone:SkipModel:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :skipstone:SkipFoundation:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :skipstone:SkipLib:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :skipstone:SkipFoundation:writeDebugAarMetadata UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:writeDebugAarMetadata UP-TO-DATE
+> Task :skipstone:SkipLib:writeDebugAarMetadata UP-TO-DATE
+> Task :skipstone:SkipModel:writeDebugAarMetadata UP-TO-DATE
+> Task :skipstone:SkipUI:writeDebugAarMetadata UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:processDebugManifest UP-TO-DATE
+> Task :skipstone:SkipFoundation:processDebugManifest UP-TO-DATE
+> Task :skipstone:SkipUI:extractDeepLinksDebug UP-TO-DATE
+> Task :skipstone:SkipModel:extractDeepLinksDebug UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:extractDeepLinksDebug UP-TO-DATE
+> Task :skipstone:SkipUI:processDebugManifest UP-TO-DATE
+> Task :skipstone:SkipLib:processDebugManifest UP-TO-DATE
+> Task :skipstone:SkipModel:processDebugManifest UP-TO-DATE
+> Task :skipstone:SkipFoundation:extractDeepLinksDebug UP-TO-DATE
+> Task :skipstone:SkipLib:extractDeepLinksDebug UP-TO-DATE
+> Task :skipstone:SkipLib:mapDebugSourceSetPaths UP-TO-DATE
+> Task :skipstone:SkipFoundation:mapDebugSourceSetPaths UP-TO-DATE
+> Task :skipstone:SkipUI:mapDebugSourceSetPaths UP-TO-DATE
+> Task :skipstone:SkipModel:mapDebugSourceSetPaths UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:mapDebugSourceSetPaths UP-TO-DATE
+> Task :skipstone:SkipModel:compileDebugLibraryResources UP-TO-DATE
+> Task :skipstone:SkipUI:compileDebugLibraryResources UP-TO-DATE
+> Task :skipstone:SkipFoundation:compileDebugLibraryResources UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:compileDebugLibraryResources UP-TO-DATE
+> Task :skipstone:SkipLib:compileDebugLibraryResources UP-TO-DATE
+> Task :skipstone:SkipUI:mergeDebugJniLibFolders UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :skipstone:SkipUI:mergeDebugNativeLibs NO-SOURCE
+> Task :skipstone:SkipUI:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :skipstone:SkipLib:mergeDebugJniLibFolders UP-TO-DATE
+> Task :skipstone:SkipLib:mergeDebugNativeLibs NO-SOURCE
+> Task :skipstone:SkipLib:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :skipstone:SkipFoundation:mergeDebugJniLibFolders UP-TO-DATE
+> Task :skipstone:SkipFoundation:mergeDebugNativeLibs NO-SOURCE
+> Task :skipstone:SkipFoundation:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :skipstone:SkipModel:mergeDebugJniLibFolders UP-TO-DATE
+> Task :skipstone:SkipModel:mergeDebugNativeLibs NO-SOURCE
+> Task :skipstone:SkipModel:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:mergeDebugJniLibFolders UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:mergeDebugNativeLibs NO-SOURCE
+> Task :skipstone:WhaleBrainProbe:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :app:processDebugMainManifest UP-TO-DATE
+> Task :app:processDebugManifest UP-TO-DATE
+> Task :app:processDebugManifestForPackage UP-TO-DATE
+> Task :app:processDebugResources UP-TO-DATE
+> Task :app:mergeDebugNativeLibs UP-TO-DATE
+> Task :app:stripDebugDebugSymbols UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:compileDebugKotlin
+> Task :skipstone:WhaleBrainProbe:compileDebugJavaWithJavac NO-SOURCE
+> Task :skipstone:WhaleBrainProbe:processDebugJavaRes UP-TO-DATE
+> Task :skipstone:WhaleBrainProbe:bundleLibCompileToJarDebug
+> Task :skipstone:WhaleBrainProbe:bundleLibRuntimeToDirDebug
+> Task :app:compileDebugKotlin
+> Task :app:compileDebugJavaWithJavac UP-TO-DATE
+> Task :app:processDebugJavaRes UP-TO-DATE
+> Task :app:mergeDebugJavaResource UP-TO-DATE
+> Task :app:dexBuilderDebug UP-TO-DATE
+> Task :app:mergeProjectDexDebug UP-TO-DATE
+> Task :app:mergeLibDexDebug
+> Task :app:packageDebug
+> Task :app:createDebugApkListingFileRedirect UP-TO-DATE
+> Task :app:assembleDebug
+
+BUILD SUCCESSFUL in 1m 10s
+132 actionable tasks: 9 executed, 123 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.4.1/userguide/configuration_cache_enabling.html
+==== gradle exit 0 at Thu Dec  3 16:07:28 CST 2026 ====
+-rw-r--r--@ 1 assummarry  staff  120826296 Dec  3 16:07 /Users/assummarry/Desktop/健身/健康管家-安卓/DayDayHealth-1-0-2-Android/.build/Android/app/outputs/apk/debug/app-debug.apk
+/tmp/build44c.sh: line 38: 71429 Terminated: 15          ( for i in $(seq 1 240);
+do
+    chflags -R nohidden "$ROOT/.build/checkouts" 2> /dev/null; sleep 2;
+done )

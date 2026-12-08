@@ -1,0 +1,24 @@
+# Skip configuration for WhaleBrainProbe module
+#
+# Kotlin dependencies and Gradle build options for this module can be configured here
+#build:
+#  contents:
+#    - block: 'dependencies'
+#      contents:
+#        - 'implementation("androidx.compose.runtime:runtime")'
+
+# this is a transpiled Skip Lite module
+skip:
+  mode: 'transpiled'
+
+build:
+  contents:
+    - block: 'dependencies'
+      contents:
+        - 'implementation("androidx.health.connect:connect-client:1.1.0")'
+        - 'implementation("com.googlecode.plist:dd-plist:1.29")'
+        - 'implementation("com.ibm.icu:icu4j:77.1")'
+        - 'implementation("io.noties.markwon:core:4.6.2") { exclude(group = "com.atlassian.commonmark") }'
+        - 'implementation("io.noties.markwon:ext-tables:4.6.2") { exclude(group = "com.atlassian.commonmark") }' 
+
+        - 'implementation("org.commonmark:commonmark-ext-gfm-tables:0.28.0")'
