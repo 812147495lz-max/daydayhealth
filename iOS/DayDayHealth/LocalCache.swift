@@ -18,6 +18,10 @@ struct LocalCache {
     return directory.appendingPathComponent("\(namespace(server))-\(resource).json")
   }
 
+  static func url(server: String, resource: String) -> URL? {
+    try? path(server: server, resource: resource)
+  }
+
   static func save<T: Codable>(
     _ value: T, server: String, resource: String
   ) throws {

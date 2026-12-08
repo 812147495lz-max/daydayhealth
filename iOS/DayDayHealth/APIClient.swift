@@ -607,6 +607,10 @@ struct DirectModelConfiguration: Codable {
       ["type": "function", "function": ["name": name, "description": description, "parameters": parameters]]
     }
     let tools = [
+      tool("search_web", "搜索公开网页以核实最新资讯或指南。query 仅使用公开关键词，不能含个人姓名、对话、健康数值或凭据。", [
+        "type": "object", "properties": ["query": ["type": "string"]],
+        "required": ["query"], "additionalProperties": false
+      ]),
       tool("get_private_records", "读取已授权的个人健康、训练或饮食记录", argumentsSchema),
       tool("lookup_food_nutrition", "查找食物、菜品或指定包装食品每100克的营养参考值", [
         "type": "object",

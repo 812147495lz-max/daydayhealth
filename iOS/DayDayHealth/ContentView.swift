@@ -8,6 +8,7 @@ struct ContentView: View {
   @Environment(\.scenePhase) private var scenePhase
 
   @State private var selectedTab = 0
+  @State private var settingsPath = NavigationPath()
 
   var body: some View {
     TabView(selection: $selectedTab) {
@@ -29,11 +30,15 @@ struct ContentView: View {
       .tabItem { Label("健康趋势", systemImage: "chart.xyaxis.line") }
       .tag(2)
 
-      NavigationStack {
+      NavigationStack(path: $settingsPath) {
         SettingsScreen(store: store)
       }
       .tabItem { Label("设置", systemImage: "gearshape") }
       .tag(3)
+    }
+    .onChange(of: selectedTab) { _, newTab in
+      // 回到设置时回到大页面，不停在二级菜单里。
+      if newTab == 3 { settingsPath = NavigationPath() }
     }
     .onChange(of: digest.topicRequest, initial: true) { previous, request in
       if request != nil || previous != nil { selectedTab = 0 }

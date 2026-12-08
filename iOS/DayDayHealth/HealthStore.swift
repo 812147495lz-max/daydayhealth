@@ -212,6 +212,11 @@ final class HealthStore: ObservableObject {
     directModel = configuration
   }
 
+  func clearDirectModel() throws {
+    try KeychainStore.clearDirectModel()
+    directModel = nil
+  }
+
   @Published private(set) var summary: SupervisorSummary?
   @Published private(set) var tasks: [TaskItem] = []
   @Published private(set) var workouts: [WorkoutItem] = []

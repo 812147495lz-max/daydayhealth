@@ -464,7 +464,8 @@ actor HealthTrendRepository {
           switch workout.workoutActivityType {
           case .traditionalStrengthTraining, .functionalStrengthTraining: name = "力量训练"
           case .running: name = "跑步"
-          case .walking: name = "步行"
+          case .walking:
+            name = (workout.metadata?[HKMetadataKeyIndoorWorkout] as? Bool) == true ? "室内步行（有氧锻炼）" : "步行（有氧锻炼）"
           case .hiking: name = "徒步"
           case .cycling: name = "骑行"
           case .swimming: name = "游泳"

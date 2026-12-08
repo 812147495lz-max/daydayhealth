@@ -27,6 +27,7 @@ final class HealthNotificationDelegate: NSObject, UNUserNotificationCenterDelega
     willPresent notification: UNNotification
   ) async -> UNNotificationPresentationOptions {
     if notification.request.content.userInfo["wb_daily_digest"] != nil { return [.banner, .list, .sound] }
+    if notification.request.content.userInfo["wb_server_digest"] != nil { return [.banner, .list, .sound] }
     return []
   }
 
@@ -38,6 +39,14 @@ final class HealthNotificationDelegate: NSObject, UNUserNotificationCenterDelega
     if let id = response.notification.request.content.userInfo["wb_daily_digest"] as? String {
       Task { @MainActor in
         DailyDigest.shared.open(id)
+        completionHandler()
+      }
+      return
+    }
+    // 后台日报通知：点开进后台日报页。
+    if response.notification.request.content.userInfo["wb_server_digest"] != nil {
+      Task { @MainActor in
+        ServerDigestNavigator.shared.showDigest = true
         completionHandler()
       }
       return

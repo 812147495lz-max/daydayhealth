@@ -18,10 +18,18 @@ struct TodayScreen: View {
               detail: "先到「设置」连接你的后台。"
             )
           }
-        } else if store.isLoading && !store.isLoaded {
-          ProgressView("正在读取真实记录…")
-            .frame(maxWidth: .infinity, minHeight: 180)
         } else {
+          // 非阻塞：先显示缓存内容（或空状态），同步在后台跑，
+          // 跑完再更新；不再用整屏转圈把前台卡死。
+          if store.isLoading {
+            HStack(spacing: 8) {
+              ProgressView()
+              Text("正在同步…")
+                .font(.footnote)
+                .foregroundStyle(HealthTheme.secondaryText)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+          }
           overview
           upcomingTasks
           dataNotice

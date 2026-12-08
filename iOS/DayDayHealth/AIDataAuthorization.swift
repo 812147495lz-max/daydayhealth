@@ -16,8 +16,12 @@ enum AIDataAuthorization {
     }
   }
 
+  /// 默认允许使用所有记录：没明确关过的来源都算允许。
+  /// “允许 AI 使用哪些记录”的开关已去掉，不再逐项选。
   static func allowed(_ source: Source, identity: String) -> Bool {
-    UserDefaults.standard.bool(forKey: key(source, identity: identity))
+    let key = key(source, identity: identity)
+    if UserDefaults.standard.object(forKey: key) == nil { return true }
+    return UserDefaults.standard.bool(forKey: key)
   }
   static func set(_ value: Bool, for source: Source, identity: String) {
     UserDefaults.standard.set(value, forKey: key(source, identity: identity))

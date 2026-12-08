@@ -48,7 +48,9 @@ final class AppleHealthArchiveSync: NSObject, ObservableObject, URLSessionDataDe
 
   let sessionID = (Bundle.main.bundleIdentifier ?? "DayDayHealth") + ".healthkit-archive"
   var backgroundCompletion: (() -> Void)?
-  private let store = HKHealthStore()
+  // 延后创建 HealthKit：不要在 App 启动、首帧之前就建 HKHealthStore，
+  // 等首帧之后真正要授权 / 读数时再建。
+  private lazy var store = HKHealthStore()
   private let reader = AppleHealthArchiveReader.shared
   private let queue = HealthOutboxDB.archive
   private let defaults = UserDefaults.standard

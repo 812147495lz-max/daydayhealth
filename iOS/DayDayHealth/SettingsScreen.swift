@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import UserNotifications
 import UIKit
@@ -6,7 +7,6 @@ struct SettingsScreen: View {
   @ObservedObject var store: HealthStore
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.openURL) private var openURL
-  @EnvironmentObject private var digest: DailyDigest
   @EnvironmentObject private var healthArchive: AppleHealthArchiveSync
   @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
 
@@ -32,37 +32,11 @@ struct SettingsScreen: View {
         }
       }
 
-      Section {
-        Toggle("每日通知", isOn: Binding(
-          get: { digest.enabled },
-          set: { enabled in
-            Task {
-              await digest.setEnabled(enabled, store: store)
-              if digest.enabled { await digest.refresh(store: store) }
-              await loadNotificationStatus()
-            }
-          }
-        ))
-        if digest.enabled {
-          DatePicker("通知时间", selection: Binding(get: { digest.notificationTime }, set: { time in
-            digest.setTime(time)
-            Task { await digest.refresh(store: store) }
-          }), displayedComponents: .hourAndMinute)
-        }
-        if let message = digest.notificationMessage {
-          Text(message).font(.footnote).foregroundStyle(.secondary)
-        }
-      } header: {
-        Text("AI 健康日报通知")
-      } footer: {
-        Text("提前 30 分钟准备，完成后按时通知。系统后台唤醒延迟时，日报完成后补发。")
-      }
-
-      Section("AI 数据共享") {
+      Section("后台日报") {
         NavigationLink {
-          RemoteAIDataConsentScreen()
+          ServerDigestScreen(store: store)
         } label: {
-          Label("允许云端 AI 使用哪些记录", systemImage: "hand.raised")
+          Label("查看日报", systemImage: "calendar")
         }
       }
 
@@ -230,6 +204,7 @@ struct FNOSWorkoutSettings: View {
     .onAppear(perform: loadBackendFields)
     .toolbar {
       if setup {
+        ToolbarItem {
         Button("返回登录") {
           setup = false
           password = ""
@@ -237,6 +212,7 @@ struct FNOSWorkoutSettings: View {
           message = nil
         }
         .disabled(connecting)
+        }
       }
     }
   }
@@ -395,6 +371,7 @@ struct FNOSPasswordSettings: View {
     }
     .navigationTitle("修改密码")
     .toolbar {
+      ToolbarItem {
       Button(required ? "退出登录" : "取消") {
         if required {
           do { try store.signOutTraining() }
@@ -402,6 +379,7 @@ struct FNOSPasswordSettings: View {
         } else { dismiss() }
       }
       .disabled(saving)
+      }
     }
   }
 
@@ -570,6 +548,13 @@ struct ModelSettingsScreen: View {
         address = configuration.baseURL
         key = ""
         message = "已保存"
+        // 后台日报直接用前台配好的 Key：保存后直接发到 NAS 一次，不重试、不存状态。
+        Task {
+          let fingerprint = SHA256.hash(data: Data(configuration.key.utf8)).map { String(format: "%02x", $0) }.joined()
+          _ = try? await ServerDigestClient.uploadKey(key: configuration.key, version: Int(Date().timeIntervalSince1970), fingerprint: fingerprint)
+        }
+        // 前台模型改了，把新地址/模型推给后端日报设置，日报跟前台用同一套 API。
+        Task { await ServerDigestProviderSync.pushDirectModel(configuration) }
       }
     } catch {
       message = error.localizedDescription
@@ -577,58 +562,3 @@ struct ModelSettingsScreen: View {
   }
 }
 
-
-private struct RemoteAIDataConsentScreen: View {
-  @State private var identity = ChatTopicStore.deviceIdentity
-  @State private var permitted: Set<AIDataAuthorization.Source> = []
-  @State private var sharesChatCity = false
-  @State private var sharesChatEnvironment = false
-
-  var body: some View {
-    Form {
-      Section {
-        Text("开启后，相关记录会按需发送给你配置的 AI 服务商。关闭授权无法撤回已发送的数据。")
-        ForEach(AIDataAuthorization.Source.allCases) { source in
-          Toggle(source.title, isOn: Binding(
-            get: { permitted.contains(source) },
-            set: { enabled in
-              if enabled { permitted.insert(source) } else { permitted.remove(source) }
-              AIDataAuthorization.set(enabled, for: source, identity: identity)
-            }))
-        }
-      }
-      Section {
-        Toggle("聊天中共享所在城市", isOn: Binding(
-          get: { sharesChatCity },
-          set: { enabled in
-            sharesChatCity = enabled
-            AIDataAuthorization.setChatCitySharing(enabled, identity: identity)
-            if enabled { ChatCityLocation.shared.requestPermission() }
-          }))
-      } footer: {
-        Text("开启后，聊天时会尝试获取近似位置，并向你配置的 AI 服务商提供城市及所在地区。可在 iOS 设置中管理定位权限。")
-      }
-      Section {
-        Toggle("聊天与日报使用天气和空气质量", isOn: Binding(
-          get: { sharesChatEnvironment },
-          set: { enabled in
-            sharesChatEnvironment = enabled
-            AIDataAuthorization.setChatEnvironmentSharing(enabled, identity: identity)
-            if enabled { ChatCityLocation.shared.requestPermission() }
-            else { ChatEnvironment.shared.clear() }
-          }))
-      } footer: {
-        Text("聊天按时段查询，日报生成时查询昨天的情况。Open-Meteo 接收近似坐标，查询结果提供给你配置的 AI 服务商。")
-      }
-    }
-    .navigationTitle("AI 数据授权")
-    .onAppear {
-      identity = ChatTopicStore.identity()
-      sharesChatCity = AIDataAuthorization.sharesChatCity(identity: identity)
-      sharesChatEnvironment = AIDataAuthorization.sharesChatEnvironment(identity: identity)
-      permitted = Set(AIDataAuthorization.Source.allCases.filter {
-        AIDataAuthorization.allowed($0, identity: identity)
-      })
-    }
-  }
-}

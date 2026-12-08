@@ -9,6 +9,7 @@ struct DayDayHealthApp: App {
   @StateObject private var store = HealthStore()
   @StateObject private var backup = AppBackup()
   @StateObject private var digest = DailyDigest.shared
+  @StateObject private var serverDigestNavigator = ServerDigestNavigator.shared
   @Environment(\.scenePhase) private var scenePhase
 
   private var workoutRefreshID: String {
@@ -50,9 +51,22 @@ struct DayDayHealthApp: App {
         }
       }
       .sheet(item: $digest.openedReport) { DailyDigestDetail(report: $0) }
+      .sheet(isPresented: $serverDigestNavigator.showDigest) {
+        NavigationStack { ServerDigestScreen(store: store) }
+      }
       .task(id: scenePhase) {
         guard scenePhase == .active else { return }
+        // 一次性迁移：每天日报通知改由后台日报发，本机那套不再单独通知。
+        if !UserDefaults.standard.bool(forKey: "wbServerDigestNotifyMigrated") {
+          UserDefaults.standard.set(true, forKey: "wbServerDigestNotifyMigrated")
+          if digest.enabled {
+            await digest.setEnabled(false, store: store)
+          }
+        }
+        // 按缓存的生成时间同步后台日报通知（不调后端）。
+        ServerDigestNotifier.syncFromCache()
         digest.loadLatest()
+        Task { await HealthMemoryStore.refresh(model: store.directModel, identity: ChatTopicStore.identity()) }
         while !Task.isCancelled {
           await digest.refresh(store: store)
           let delay = digest.foregroundRefreshDelay()
@@ -74,7 +88,7 @@ struct DayDayHealthApp: App {
     .backgroundTask(.appRefresh(workoutRefreshID)) {
       async let archive: Void = healthArchive.runBackgroundRefresh()
       await scheduleWorkoutRefresh()
-      if await digest.enabled { await store.restoreCache() }
+      await store.restoreCache()
       async let report: Void = digest.refresh(store: store)
       async let training: Void = store.synchronizeTraining()
       async let meals: Void = store.uploadPendingMeals()

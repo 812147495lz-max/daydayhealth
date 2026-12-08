@@ -18,6 +18,18 @@ enum KeychainStore {
     return try? JSONDecoder().decode(DirectModelConfiguration.self, from: data)
   }
 
+  static func clearDirectModel() throws {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecAttrAccount as String: "direct_model"
+    ]
+    let status = SecItemDelete(query as CFDictionary)
+    guard status == errSecSuccess || status == errSecItemNotFound else {
+      throw NSError(domain: "Keychain", code: Int(status))
+    }
+  }
+
   struct MealNASConnection: Codable {
     let address: String
     let key: String
@@ -37,15 +49,25 @@ enum KeychainStore {
     return try? JSONDecoder().decode(FNOSWorkoutCredentials.self, from: data)
   }
 
+  /// The installed bundle suffix identifies the keychain service used by older releases.
+  /// New installations use the current service exclusively.
+  private static var readableServices: [String] {
+    guard let suffix = Bundle.main.bundleIdentifier?.split(separator: ".").last.map(String.init),
+      suffix != service else { return [service] }
+    return [service, suffix]
+  }
+
   static func clearFNOS() throws {
-    let query: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service,
-      kSecAttrAccount as String: "fnos_workouts"
-    ]
-    let status = SecItemDelete(query as CFDictionary)
-    guard status == errSecSuccess || status == errSecItemNotFound else {
-      throw NSError(domain: "Keychain", code: Int(status))
+    for name in readableServices {
+      let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: name,
+        kSecAttrAccount as String: "fnos_workouts"
+      ]
+      let status = SecItemDelete(query as CFDictionary)
+      guard status == errSecSuccess || status == errSecItemNotFound else {
+        throw NSError(domain: "Keychain", code: Int(status))
+      }
     }
   }
 
@@ -75,16 +97,24 @@ enum KeychainStore {
   }
 
   private static func loadData(account: String) -> Data? {
-    let query: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service,
-      kSecAttrAccount as String: account,
-      kSecReturnData as String: true,
-      kSecMatchLimit as String: kSecMatchLimitOne
-    ]
-    var result: CFTypeRef?
-    guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-       let data = result as? Data else { return nil }
-    return data
+    for name in readableServices {
+      let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: name,
+        kSecAttrAccount as String: account,
+        kSecReturnData as String: true,
+        kSecMatchLimit as String: kSecMatchLimitOne
+      ]
+      var result: CFTypeRef?
+      let status = SecItemCopyMatching(query as CFDictionary, &result)
+      if status == errSecItemNotFound { continue }
+      guard status == errSecSuccess, let data = result as? Data else { return nil }
+      if name != service {
+        // Retain the original item so an interrupted migration can be retried safely.
+        try? saveData(data, account: account)
+      }
+      return data
+    }
+    return nil
   }
 }
