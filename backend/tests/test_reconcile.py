@@ -3,9 +3,9 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from daydayhealth import db, profiles, security
-from daydayhealth.config import Settings
-from daydayhealth.reconcile import run_reconcile
+from whalebrain import db, profiles, security
+from whalebrain.config import Settings
+from whalebrain.reconcile import run_reconcile
 
 from .conftest import PEPPER
 
@@ -17,7 +17,7 @@ def settings_for(tmp_path: Path, csv: Path) -> Settings:
         db_path=str(tmp_path / "wb.db"),
         opengym_data_dir=str(tmp_path / "og"),
         cursor_secret_file=str(tmp_path / "cursor"),
-        catalog_path=str(Path(__file__).resolve().parents[1] / "daydayhealth" / "data" / "exercise_catalog.json"),
+        catalog_path=str(Path(__file__).resolve().parents[1] / "whalebrain" / "data" / "exercise_catalog.json"),
         user_csv_path=str(csv),
         profiles_dir=str(tmp_path / "profiles"),
         archive_dir=str(tmp_path / "archive"),

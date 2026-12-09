@@ -79,7 +79,7 @@ def test_unknown_user_gets_generic_401(client):
 
 
 def test_password_hash_is_not_plaintext(env):
-    from daydayhealth import db
+    from whalebrain import db
 
     conn = db.connect(env.db_path)
     try:
@@ -95,7 +95,7 @@ def test_password_hash_is_not_plaintext(env):
 def test_unlock_clears_the_lock(client, env):
     from types import SimpleNamespace
 
-    from daydayhealth import cli
+    from whalebrain import cli
 
     for _ in range(5):
         login(client, password="wrong-password", ip="198.51.100.30")
@@ -109,7 +109,7 @@ def test_unlock_clears_the_lock(client, env):
 
 
 def test_expired_lock_allows_login(client, env):
-    from daydayhealth import db
+    from whalebrain import db
 
     for _ in range(5):
         login(client, password="wrong-password", ip="198.51.100.40")

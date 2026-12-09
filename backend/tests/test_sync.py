@@ -5,7 +5,7 @@ import sqlite3
 
 import pytest
 
-from daydayhealth import profiles
+from whalebrain import profiles
 
 from .conftest import (
     END,
@@ -214,7 +214,7 @@ def test_worker_restart_resumes_from_persisted_state(env, adapter, client):
     adapter.run_cycle()
     cursor = sync(client, TOKEN_A).json()["next_cursor"]
 
-    from daydayhealth.adapter import OpenGymSyncAdapter
+    from whalebrain.adapter import OpenGymSyncAdapter
 
     restarted = OpenGymSyncAdapter(env.settings)
     assert restarted.run_cycle().upserts == 0
@@ -337,7 +337,7 @@ def test_stable_workout_id_across_restarts(env, adapter):
     env.write_state(workouts=[make_workout("w1")])
     adapter.run_cycle()
     wid1 = rows(env, "SELECT id FROM workouts")[0]["id"]
-    from daydayhealth.adapter import OpenGymSyncAdapter
+    from whalebrain.adapter import OpenGymSyncAdapter
 
     OpenGymSyncAdapter(env.settings).run_cycle()
     wid2 = rows(env, "SELECT id FROM workouts")[0]["id"]
@@ -387,7 +387,7 @@ def test_file_size_limit_fails_safely(env, adapter):
     env.write_state(workouts=[make_workout("w1")])
     adapter.run_cycle()
     tiny = dataclasses.replace(env.settings, max_state_file_bytes=64)
-    from daydayhealth.adapter import OpenGymSyncAdapter
+    from whalebrain.adapter import OpenGymSyncAdapter
 
     stats = OpenGymSyncAdapter(tiny).run_cycle()
     assert stats.failed == 1

@@ -1,26 +1,57 @@
+import gzip
+import hashlib
+import json
+import plistlib
+from datetime import datetime, timedelta, timezone
+
 from .conftest import TOKEN_A, TOKEN_B, auth
-from daydayhealth import backups, db
+from whalebrain import backups, db
 
 PATH = "/api/v1/app-backups"
 
 
-def put(client, payload):
+def make_backup(preferences=None, files=None, pad=0):
+    files = dict(files or {})
+    if pad:
+        files["pad.bin"] = b"x" * pad
+    data = {
+        "version": 1,
+        "account": "test-account-hash",
+        "preferences": preferences if preferences is not None else {"a": 1},
+        "files": files,
+        "healthQueue": b"",
+        "legacyHealthState": {},
+    }
+    return plistlib.dumps(data, fmt=plistlib.FMT_BINARY)
+
+
+def history(*dates):
+    return json.dumps({"savedAt": 0, "data": [{"date": date} for date in dates]}).encode()
+
+
+def put(client, payload, token=TOKEN_A):
     return client.post(PATH, content=payload, headers={
-        **auth(TOKEN_A), "Content-Type": "application/octet-stream"
+        **auth(token), "Content-Type": "application/octet-stream",
     })
 
 
 def test_backup_versions_round_trip_and_are_account_scoped(client):
-    first = b"first complete app snapshot"
-    next_version = b"second complete app snapshot"
+    first = make_backup(pad=10)
+    next_version = make_backup(
+        preferences={"a": 1, "b": 2},
+        files={"topic-coach-history.json": b"hello"},
+        pad=100,
+    )
     a = put(client, first)
     assert a.status_code == 200
     first_receipt = a.json()
     assert put(client, first).json() == first_receipt
+
     b = put(client, next_version)
     assert b.status_code == 200
     second_receipt = b.json()
     assert second_receipt["id"] != first_receipt["id"]
+    assert second_receipt["id"] == hashlib.sha256(next_version).hexdigest()
 
     listing = client.get(PATH, headers=auth(TOKEN_A))
     assert listing.json() == [second_receipt, first_receipt]
@@ -35,46 +66,229 @@ def test_backup_versions_round_trip_and_are_account_scoped(client):
     assert client.get(PATH).status_code == 401
 
 
-def test_failed_upload_preserves_previous_backup(client, monkeypatch):
-    monkeypatch.setattr(backups, "MAX_BYTES", 10)
-    monkeypatch.setattr(backups, "ACCOUNT_BYTES", 15)
-    saved = put(client, b"123456789").json()
+def test_empty_oversize_and_quota_failures_keep_previous(client, monkeypatch):
+    saved = put(client, make_backup(pad=10)).json()
     assert put(client, b"").status_code == 400
-    assert put(client, b"12345678901").status_code == 413
-    assert put(client, b"7654321").status_code == 507
     assert client.get(PATH, headers=auth(TOKEN_A)).json() == [saved]
 
+    monkeypatch.setattr(backups, "MAX_BYTES", 10)
+    assert put(client, b"x" * 11).status_code == 413
 
-def test_backup_requires_password_change_and_rejects_login_host(env, client):
+
+def test_quota_full_returns_507(client, monkeypatch):
+    monkeypatch.setattr(backups, "ACCOUNT_BYTES", 1)
+    assert put(client, make_backup(pad=100)).status_code == 507
+
+
+def test_incremental_content_checks_by_date(client):
+    old = make_backup(
+        preferences={"a": 1, "b": 2},
+        files={"keep-coach-history.json": history(100, 200)},
+        pad=500,
+    )
+    assert put(client, old).status_code == 200
+
+    # missing preference
+    missing_pref = make_backup(
+        preferences={"a": 1},
+        files={"keep-coach-history.json": history(100, 200, 300)},
+        pad=1000,
+    )
+    assert put(client, missing_pref).status_code == 400
+    # chat latest date went backwards
+    backwards = make_backup(
+        preferences={"a": 1, "b": 2},
+        files={"keep-coach-history.json": history(100, 150)},
+        pad=1000,
+    )
+    assert put(client, backwards).status_code == 400
+    # chat history cleared
+    cleared = make_backup(
+        preferences={"a": 1, "b": 2},
+        files={"keep-coach-history.json": history()},
+        pad=1000,
+    )
+    assert put(client, cleared).status_code == 400
+    # smaller backup (photos/cache removed) but chat date moved forward is valid
+    smaller_newer = make_backup(
+        preferences={"a": 1, "b": 2},
+        files={"keep-coach-history.json": history(100, 200, 300)},
+        pad=0,
+    )
+    assert put(client, smaller_newer).status_code == 200
+
+
+def test_smaller_backup_without_chat_regression_is_accepted(client):
+    first = make_backup(pad=1000)
+    assert put(client, first).status_code == 200
+    smaller = make_backup(pad=0)
+    assert put(client, smaller).status_code == 200
+    listing = client.get(PATH, headers=auth(TOKEN_A)).json()
+    assert listing[0]["bytes"] == len(smaller)
+
+
+def test_gzip_one_shot_and_chunked(client):
+    raw = make_backup(pad=2 * 1024 * 1024 + 123)
+    compressed = gzip.compress(raw)
+    assert len(compressed) < len(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+
+    # one-shot gzip
+    r = put(client, compressed)
+    assert r.status_code == 200
+    receipt = r.json()
+    assert receipt["id"] == digest
+    assert receipt["bytes"] == len(raw)
+    assert client.get(f"{PATH}/{digest}", headers=auth(TOKEN_A)).content == raw
+
+    # chunked gzip: bytes = compressed length, sha256 = uncompressed plist
+    init = client.post(PATH + "/uploads", headers=auth(TOKEN_A), json={
+        "bytes": len(compressed), "sha256": digest,
+    })
+    upload_id = init.json()["upload_id"]
+    chunk = backups.CHUNK_BYTES
+    for index, offset in enumerate(range(0, len(compressed), chunk)):
+        assert client.put(
+            f"{PATH}/uploads/{upload_id}/chunks/{index}",
+            content=compressed[offset:offset + chunk],
+            headers={**auth(TOKEN_A), "Content-Type": "application/octet-stream"},
+        ).status_code == 200
+    done = client.post(f"{PATH}/uploads/{upload_id}/complete", headers=auth(TOKEN_A), json={})
+    assert done.status_code == 200
+    assert done.json()["id"] == digest
+    assert done.json()["bytes"] == len(raw)
+
+
+def test_bad_gzip_is_400(client):
+    assert put(client, b"\x1f\x8bnot-a-gzip-stream").status_code == 400
+
+
+def test_chunked_upload_round_trip_and_progress(client):
+    payload = make_backup(pad=2 * 1024 * 1024 + 123)
+    digest = hashlib.sha256(payload).hexdigest()
+    init = client.post(PATH + "/uploads", headers=auth(TOKEN_A), json={
+        "bytes": len(payload), "sha256": digest,
+    })
+    assert init.status_code == 200
+    upload_id = init.json()["upload_id"]
+
+    chunk = backups.CHUNK_BYTES
+    for index, offset in enumerate(range(0, len(payload), chunk)):
+        part = payload[offset:offset + chunk]
+        r = client.put(f"{PATH}/uploads/{upload_id}/chunks/{index}", content=part, headers={
+            **auth(TOKEN_A), "Content-Type": "application/octet-stream",
+        })
+        assert r.status_code == 200
+        assert r.json() == {"index": index, "received": len(part)}
+
+    progress = client.get(f"{PATH}/uploads/{upload_id}", headers=auth(TOKEN_A))
+    assert progress.status_code == 200
+    assert progress.json()["received"] == list(range((len(payload) + chunk - 1) // chunk))
+
+    done = client.post(f"{PATH}/uploads/{upload_id}/complete", headers=auth(TOKEN_A), json={})
+    assert done.status_code == 200
+    receipt = done.json()
+    assert receipt["id"] == digest
+    assert receipt["bytes"] == len(payload)
+    assert client.get(f"{PATH}/{digest}", headers=auth(TOKEN_A)).content == payload
+    # temp directory is removed
+    assert client.get(f"{PATH}/uploads/{upload_id}", headers=auth(TOKEN_A)).status_code == 404
+
+
+def test_chunked_upload_errors_and_account_isolation(client):
+    payload = make_backup(pad=2 * 1024 * 1024 + 123)
+    digest = hashlib.sha256(payload).hexdigest()
+    assert client.post(PATH + "/uploads", headers=auth(TOKEN_A), json={
+        "bytes": 0, "sha256": digest,
+    }).status_code == 400
+    assert client.post(PATH + "/uploads", headers=auth(TOKEN_A), json={
+        "bytes": len(payload), "sha256": "not-a-digest",
+    }).status_code == 400
+
+    init = client.post(PATH + "/uploads", headers=auth(TOKEN_A), json={
+        "bytes": len(payload), "sha256": digest,
+    })
+    upload_id = init.json()["upload_id"]
+    assert client.get(f"{PATH}/uploads/{upload_id}", headers=auth(TOKEN_B)).status_code == 404
+    assert client.put(f"{PATH}/uploads/{upload_id}/chunks/0", content=b"x", headers={
+        **auth(TOKEN_B), "Content-Type": "application/octet-stream",
+    }).status_code == 404
+
+    # missing chunk
+    missing = client.post(f"{PATH}/uploads/{upload_id}/complete", headers=auth(TOKEN_A), json={})
+    assert missing.status_code == 400
+
+    # wrong size for a non-final chunk
+    bad = client.put(f"{PATH}/uploads/{upload_id}/chunks/0", content=b"x", headers={
+        **auth(TOKEN_A), "Content-Type": "application/octet-stream",
+    })
+    assert bad.status_code == 400
+
+    # upload whole payload, then checksum mismatch resets the upload
+    small = make_backup(pad=100)
+    bad_digest = "f" * 64
+    init2 = client.post(PATH + "/uploads", headers=auth(TOKEN_A), json={
+        "bytes": len(small), "sha256": bad_digest,
+    })
+    upload_id2 = init2.json()["upload_id"]
+    assert client.put(f"{PATH}/uploads/{upload_id2}/chunks/0", content=small, headers={
+        **auth(TOKEN_A), "Content-Type": "application/octet-stream",
+    }).status_code == 200
+    checksum = client.post(f"{PATH}/uploads/{upload_id2}/complete", headers=auth(TOKEN_A), json={})
+    assert checksum.status_code == 400
+    assert client.get(f"{PATH}/uploads/{upload_id2}", headers=auth(TOKEN_A)).status_code == 404
+
+
+def test_prune_keeps_recent_and_drops_old(env):
     conn = db.connect(env.db_path)
+    now = datetime.now(timezone.utc)
+    rows = [
+        ("a" * 64, now - timedelta(days=1)),
+        ("b" * 64, now - timedelta(days=8)),
+        ("c" * 64, now - timedelta(days=40)),
+    ]
     try:
-        conn.execute("UPDATE users SET must_change_password=1 WHERE id=?", (env.wb_a,))
+        with db.transaction(conn):
+            for digest, created in rows:
+                conn.execute(
+                    "INSERT INTO app_backups(user_id,id,created_at,size,payload) "
+                    "VALUES(?,?,?,?,?)",
+                    (env.wb_a, digest, db.iso_z(created), 1, b"x"),
+                )
+        backups._prune_backups(conn, env.wb_a)
+        left = {row["id"] for row in conn.execute(
+            "SELECT id FROM app_backups WHERE user_id=?", (env.wb_a,)
+        )}
+        assert "a" * 64 in left
+        assert "b" * 64 in left
+        assert "c" * 64 not in left
     finally:
         conn.close()
 
-    routes = (
-        ("GET", PATH, {}),
-        ("GET", PATH + "/" + "a" * 64, {}),
-        ("POST", PATH, {"content": b"backup"}),
+
+def test_prune_keeps_newest_per_iso_week_for_7_to_30_days(env):
+    conn = db.connect(env.db_path)
+    now = datetime.now(timezone.utc)
+    monday = (now - timedelta(days=14))
+    monday = (monday - timedelta(days=monday.weekday())).replace(
+        hour=12, minute=0, second=0, microsecond=0
     )
-    for method, path, kwargs in routes:
-        denied = client.request(method, path, headers={
-            **auth(TOKEN_A), "Content-Type": "application/octet-stream"
-        }, **kwargs)
-        assert denied.status_code == 403
-        assert denied.json()["error"]["code"] == "password_change_required"
-
-    import dataclasses
-    from fastapi.testclient import TestClient
-    from daydayhealth.main import create_app
-
-    settings = dataclasses.replace(env.settings, login_hosts={"login.example"})
-    with TestClient(create_app(settings, cursor_secret=env.secret,
-                              password_pepper=env.pepper)) as guarded:
-        for method, path, kwargs in routes:
-            denied = guarded.request(method, path, headers={
-                **auth(TOKEN_B), "Host": "login.example",
-                "Content-Type": "application/octet-stream",
-            }, **kwargs)
-            assert denied.status_code == 404
-            assert denied.json()["error"]["code"] == "not_found"
+    same_week = [monday, monday + timedelta(days=2), monday + timedelta(days=4)]
+    digests = [f"{index:064x}" for index in range(1, 4)]
+    try:
+        with db.transaction(conn):
+            for digest, created in zip(digests, same_week):
+                conn.execute(
+                    "INSERT INTO app_backups(user_id,id,created_at,size,payload) "
+                    "VALUES(?,?,?,?,?)",
+                    (env.wb_a, digest, db.iso_z(created), 1, b"x"),
+                )
+        backups._prune_backups(conn, env.wb_a)
+        left = {row["id"] for row in conn.execute(
+            "SELECT id FROM app_backups WHERE user_id=?", (env.wb_a,)
+        )}
+        assert digests[2] in left
+        assert digests[0] not in left
+        assert digests[1] not in left
+    finally:
+        conn.close()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end HTTP test against the real DayDayHealth image and a fake openGym dir.
+"""End-to-end HTTP test against the real WhaleBrain image and a fake openGym dir.
 
 This does NOT touch the live sport_opengym_data volume.  It creates a separate
 SQLite database, starts a throw-away API container on 127.0.0.1:18091, and drives
@@ -25,9 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / ".e2e"
 RUNTIME = WORK / "runtime"
 DATA = WORK / "data"
-IMAGE = "daydayhealth:1.0.0"
+IMAGE = "whalebrain:1.0.0"
 API_PORT = 18091
-API_NAME = "daydayhealth-e2e-api"
+API_NAME = "whalebrain-e2e-api"
 OG_A = "E2EUSERAAAAA"
 OG_B = "E2EUSERBBBBB"
 
@@ -55,13 +55,13 @@ def cli(*args: str) -> str:
         "run",
         "--rm",
         "-v",
-        f"{RUNTIME}:/var/lib/daydayhealth",
+        f"{RUNTIME}:/var/lib/whalebrain",
         "-e",
-        "DAYDAYHEALTH_DB=/var/lib/daydayhealth/daydayhealth.db",
+        "WHALEBRAIN_DB=/var/lib/whalebrain/whalebrain.db",
         IMAGE,
         "python",
         "-m",
-        "daydayhealth.cli",
+        "whalebrain.cli",
         *args,
     ).stdout
 
@@ -71,17 +71,17 @@ def sync() -> dict:
         "run",
         "--rm",
         "-v",
-        f"{RUNTIME}:/var/lib/daydayhealth",
+        f"{RUNTIME}:/var/lib/whalebrain",
         "-v",
         f"{DATA}:/opengym-data:ro",
         "-e",
-        "DAYDAYHEALTH_DB=/var/lib/daydayhealth/daydayhealth.db",
+        "WHALEBRAIN_DB=/var/lib/whalebrain/whalebrain.db",
         "-e",
         "OPENGYM_DATA_DIR=/opengym-data",
         IMAGE,
         "python",
         "-m",
-        "daydayhealth.cli",
+        "whalebrain.cli",
         "sync-once",
         check=False,
     )
@@ -181,9 +181,9 @@ def main() -> int:
         "-p",
         f"127.0.0.1:{API_PORT}:8000",
         "-e",
-        "DAYDAYHEALTH_DB=/var/lib/daydayhealth/daydayhealth.db",
+        "WHALEBRAIN_DB=/var/lib/whalebrain/whalebrain.db",
         "-v",
-        f"{RUNTIME}:/var/lib/daydayhealth",
+        f"{RUNTIME}:/var/lib/whalebrain",
         IMAGE,
     )
     try:

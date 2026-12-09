@@ -7,12 +7,12 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from daydayhealth import db, security
-from daydayhealth.config import Settings
-from daydayhealth.main import create_app
+from whalebrain import db, security
+from whalebrain.config import Settings
+from whalebrain.main import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
-CATALOG = ROOT / "daydayhealth" / "data" / "exercise_catalog.json"
+CATALOG = ROOT / "whalebrain" / "data" / "exercise_catalog.json"
 SECRET = b"0123456789abcdef0123456789abcdef"
 PEPPER = b"password-pepper-for-tests-32bytes!!"
 PASSWORD_A = "correct horse battery staple"
@@ -143,7 +143,7 @@ def env(tmp_path: Path):
 
 @pytest.fixture
 def adapter(env):
-    from daydayhealth.adapter import OpenGymSyncAdapter
+    from whalebrain.adapter import OpenGymSyncAdapter
 
     return OpenGymSyncAdapter(env.settings)
 

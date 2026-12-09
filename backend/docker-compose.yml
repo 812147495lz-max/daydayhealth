@@ -1,0 +1,88 @@
+name: whalebrain
+
+# Dedicated project.  It never edits the `sport` compose project; it only
+# consumes openGym's named data volume read-only.
+services:
+  api:
+    build: .
+    image: whalebrain:1.0.0
+    container_name: whalebrain-api
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    ports:
+      - "18090:8000"
+    environment:
+      WHALEBRAIN_DB: /var/lib/whalebrain/whalebrain.db
+      WHALEBRAIN_CURSOR_SECRET_FILE: /var/lib/whalebrain/cursor_secret
+      WHALEBRAIN_CF_ACCESS_FILE: /var/lib/whalebrain/cf_access.json
+      WHALEBRAIN_LOGIN_HOSTS: login.assummarry.top
+      WHALEBRAIN_USER_CSV: /config/yonghu.csv
+      WHALEBRAIN_CATALOG: /app/whalebrain/data/exercise_catalog.json
+      AI_MASTER_KEY_FILE: /run/whalebrain-secrets/ai_master.key
+    volumes:
+      - ./runtime:/var/lib/whalebrain
+      - /vol1/1000/docker/whalebrain-secrets:/run/whalebrain-secrets:ro
+      - /vol1/1000/docker:/config
+      - /vol1/1000/docker/whalebrain-profiles:/var/lib/whalebrain/profiles
+      - /vol1/1000/docker/whalebrain-archive:/var/lib/whalebrain/archive
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  worker:
+    build: .
+    image: whalebrain:1.0.0
+    container_name: whalebrain-worker
+    command: ["python", "-m", "whalebrain.worker_main"]
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    depends_on:
+      - api
+    environment:
+      WHALEBRAIN_DB: /var/lib/whalebrain/whalebrain.db
+      OPENGYM_DATA_DIR: /opengym-data
+      WHALEBRAIN_CATALOG: /app/whalebrain/data/exercise_catalog.json
+      SYNC_INTERVAL_SECONDS: "60"
+      STATE_READ_RETRIES: "3"
+      AI_MASTER_KEY_FILE: /run/whalebrain-secrets/ai_master.key
+    volumes:
+      - ./runtime:/var/lib/whalebrain
+      - /vol1/1000/docker/whalebrain-secrets:/run/whalebrain-secrets:ro
+      - sport_opengym_data:/opengym-data:ro
+      - /vol1/1000/docker/whalebrain-profiles:/var/lib/whalebrain/profiles
+      - /vol1/1000/docker/whalebrain-archive:/var/lib/whalebrain/archive
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+
+volumes:
+  sport_opengym_data:
+    external: true
+    name: sport_opengym_data

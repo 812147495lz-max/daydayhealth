@@ -1,18 +1,16 @@
 from __future__ import annotations
 
-from dataclasses import replace
-
 from fastapi.testclient import TestClient
 
-from daydayhealth.cfaccess import CFIdentity
-from daydayhealth.main import create_app
+from whalebrain.cfaccess import CFIdentity
+from whalebrain.main import create_app
 
 from .conftest import PASSWORD_A
 
 
 def login_host_app(env):
     app = create_app(
-        replace(env.settings, login_hosts=("login.example.com",)),
+        env.settings,
         cursor_secret=env.secret,
         password_pepper=env.pepper,
         cf_access=CFIdentity(
@@ -34,7 +32,7 @@ def test_login_host_downloads_cf_headers_only_after_password(env):
                 "device_name": "iphone",
             },
             headers={
-                "Host": "login.example.com",
+                "Host": "login.assummarry.top",
                 "CF-Connecting-IP": "203.0.113.50",
             },
         )
@@ -48,7 +46,7 @@ def test_login_host_downloads_cf_headers_only_after_password(env):
             "/api/v1/auth/login",
             json={"username": "alice", "password": "wrong"},
             headers={
-                "Host": "login.example.com",
+                "Host": "login.assummarry.top",
                 "CF-Connecting-IP": "203.0.113.51",
             },
         )
@@ -61,25 +59,25 @@ def test_login_host_cannot_read_workouts(env):
     with TestClient(app) as client:
         response = client.get(
             "/api/v1/workouts/sync",
-            headers={"Host": "login.example.com"},
+            headers={"Host": "login.assummarry.top"},
         )
         assert response.status_code == 404
         assert response.json()["error"]["code"] == "not_found"
 
         health = client.get(
-            "/healthz", headers={"Host": "login.example.com"}
+            "/healthz", headers={"Host": "login.assummarry.top"}
         )
         assert health.status_code == 200
 
 
-def test_data_host_login_does_not_return_cf_credentials(env):
+def test_brain_host_login_does_not_return_cf_credentials(env):
     app = login_host_app(env)
     with TestClient(app) as client:
         response = client.post(
             "/api/v1/auth/login",
             json={"username": "alice", "password": PASSWORD_A},
             headers={
-                "Host": "health.example.com",
+                "Host": "brain.assummarry.top",
                 "CF-Connecting-IP": "203.0.113.52",
             },
         )

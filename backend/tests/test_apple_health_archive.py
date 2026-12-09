@@ -4,7 +4,7 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
-from daydayhealth.apple_health_archive import CHUNK_BYTES
+from whalebrain.apple_health_archive import CHUNK_BYTES
 from .conftest import auth
 
 ROOT = "/api/v1/healthkit-archive"

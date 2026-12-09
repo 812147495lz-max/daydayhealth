@@ -80,7 +80,7 @@ def test_users_are_fully_isolated(env, adapter, client):
     # Unmapping user B immediately removes access to B's data.
     conn = rows(env, "SELECT 1")
     assert conn
-    from daydayhealth import db
+    from whalebrain import db
 
     c = db.connect(env.db_path)
     try:

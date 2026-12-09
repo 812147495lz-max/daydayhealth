@@ -1,0 +1,19 @@
+--- a/whalebrain/main.py
++++ b/whalebrain/main.py
+@@ -13,7 +13,7 @@
+ from fastapi.responses import JSONResponse
+ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+ 
+-from . import auth, backups, cfaccess, db, health_store, opengym_names, profiles, security, whitelist
++from . import apple_health_archive, auth, backups, cfaccess, db, health_store, opengym_names, profiles, security, whitelist
+ from .config import Settings
+ from .models import (
+     ChangePasswordRequest,
+@@ -175,6 +175,7 @@
+         return user
+ 
+     app.include_router(backups.router(require_backup_user, get_conn))
++    app.include_router(apple_health_archive.router(require_backup_user))
+ 
+     @app.get("/healthz", tags=["ops"], summary="Liveness probe")
+     def healthz() -> dict:

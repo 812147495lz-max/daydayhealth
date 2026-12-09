@@ -4,8 +4,8 @@ import dataclasses
 
 from fastapi.testclient import TestClient
 
-from daydayhealth.main import create_app
-from daydayhealth.whitelist import load
+from whalebrain.main import create_app
+from whalebrain.whitelist import load
 
 from .conftest import PASSWORD_A
 

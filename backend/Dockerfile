@@ -16,14 +16,14 @@ RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple \
 # Match the host service account that owns ./runtime (uid 984 / gid 978).
 # The worker's openGym mount is read-only and deliberately cannot read
 # openGym's 0600 auth files (db.json / secret).
-RUN groupadd -g 978 daydayhealth \
-    && useradd -u 984 -g 978 -M -s /usr/sbin/nologin daydayhealth
+RUN groupadd -g 978 whalebrain \
+    && useradd -u 984 -g 978 -M -s /usr/sbin/nologin whalebrain
 
-COPY --chown=984:978 daydayhealth ./daydayhealth
-RUN chmod -R a+rX /app/daydayhealth
+COPY --chown=984:978 whalebrain ./whalebrain
+RUN chmod -R a+rX /app/whalebrain
 
 USER 984:978
 
 EXPOSE 8000
 
-CMD ["uvicorn", "daydayhealth.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "whalebrain.main:app", "--host", "0.0.0.0", "--port", "8000"]
