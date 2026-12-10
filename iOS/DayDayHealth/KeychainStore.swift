@@ -9,25 +9,55 @@ enum KeychainStore {
     try saveData(Data(token.utf8), account: account)
   }
 
-  static func saveDirectModel(_ configuration: DirectModelConfiguration) throws {
-    try saveData(JSONEncoder().encode(configuration), account: "direct_model")
+  /// 模型凭证按业务账号隔离：同一个 Keychain 项不再全账号共用。
+  /// 账号用 ChatTopicStore.identity() 的同一算法（fnos|server|userID，未登录为 device-only），
+  /// 再经 LocalCache.namespace 哈希成 Keychain account 后缀。
+  /// 老版本只有一个 "direct_model" 项：首次读取时迁到当前账号名下并删掉旧项，
+  /// 此后切换账号不会再读到上一个账号的 Key。
+  private static func directModelIdentity() -> String {
+    guard let session = loadFNOS() else { return ChatTopicStore.deviceIdentity }
+    let id = session.userID ?? session.username ?? "unknown"
+    return "fnos|\(session.server)|\(id)"
   }
 
-  static func loadDirectModel() -> DirectModelConfiguration? {
-    guard let data = loadData(account: "direct_model") else { return nil }
-    return try? JSONDecoder().decode(DirectModelConfiguration.self, from: data)
+  private static func directModelAccount() -> String {
+    "direct_model|" + LocalCache.namespace(directModelIdentity())
   }
 
-  static func clearDirectModel() throws {
+  private static func deleteAccount(_ account: String) throws {
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
-      kSecAttrAccount as String: "direct_model"
+      kSecAttrAccount as String: account
     ]
     let status = SecItemDelete(query as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else {
       throw NSError(domain: "Keychain", code: Int(status))
     }
+  }
+
+  static func saveDirectModel(_ configuration: DirectModelConfiguration) throws {
+    try saveData(JSONEncoder().encode(configuration), account: directModelAccount())
+    // 删掉旧的共用项，避免切账号后被别的账号读到。
+    try? deleteAccount("direct_model")
+  }
+
+  static func loadDirectModel() -> DirectModelConfiguration? {
+    if let data = loadData(account: directModelAccount()),
+       let config = try? JSONDecoder().decode(DirectModelConfiguration.self, from: data) {
+      return config
+    }
+    // 老版本迁移：只有当前账号名下没有时才迁一次，迁完删旧项。
+    guard let data = loadData(account: "direct_model"),
+          let config = try? JSONDecoder().decode(DirectModelConfiguration.self, from: data) else { return nil }
+    try? saveData(data, account: directModelAccount())
+    try? deleteAccount("direct_model")
+    return config
+  }
+
+  static func clearDirectModel() throws {
+    try deleteAccount(directModelAccount())
+    try deleteAccount("direct_model")
   }
 
   struct MealNASConnection: Codable {

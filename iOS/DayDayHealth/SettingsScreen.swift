@@ -548,13 +548,9 @@ struct ModelSettingsScreen: View {
         address = configuration.baseURL
         key = ""
         message = "已保存"
-        // 后台日报直接用前台配好的 Key：保存后直接发到 NAS 一次，不重试、不存状态。
-        Task {
-          let fingerprint = SHA256.hash(data: Data(configuration.key.utf8)).map { String(format: "%02x", $0) }.joined()
-          _ = try? await ServerDigestClient.uploadKey(key: configuration.key, version: Int(Date().timeIntervalSince1970), fingerprint: fingerprint)
-        }
-        // 前台模型改了，把新地址/模型推给后端日报设置，日报跟前台用同一套 API。
-        Task { await ServerDigestProviderSync.pushDirectModel(configuration) }
+        // 后台日报直接用前台配好的 Key：一次原子更新把 Key 和服务商配置一起发到 NAS，
+        // 失败会记下来，下次打开 App 时自动重试，直到 NAS 拿到为止。
+        Task { await BackgroundKeyUploader.shared.sync() }
       }
     } catch {
       message = error.localizedDescription

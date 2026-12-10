@@ -5,6 +5,12 @@ import SwiftUI
 // App 进页面或回到前台时拉 latest。没有服务器推送。
 // 正文只从 content 读，不与本机 wbDailyDigestReports 混写。
 
+/// 取到的日报放一份到本机（按账号隔离），离线也能看已取到的日报。
+private struct ServerDigestCache: Codable {
+  let digest: ServerDigest?
+  let history: [ServerDigest]
+}
+
 @MainActor
 final class ServerDigestViewModel: ObservableObject {
   @Published private(set) var digest: ServerDigest?
@@ -14,10 +20,28 @@ final class ServerDigestViewModel: ObservableObject {
   @Published private(set) var generating = false
   @Published var message: String?
 
+  private static let cacheResource = "server-digests"
+
+  private func readCache() {
+    let cached = LocalCache.load(server: ChatTopicStore.identity(),
+      resource: Self.cacheResource, as: ServerDigestCache.self)?.data
+    if let cached {
+      digest = cached.digest
+      history = cached.history
+    }
+  }
+
+  private func writeCache() {
+    try? LocalCache.save(ServerDigestCache(digest: digest, history: history),
+      server: ChatTopicStore.identity(), resource: Self.cacheResource)
+  }
+
   func load() async {
     guard !loading else { return }
     loading = true
     defer { loading = false }
+    // 先显示本机缓存（离线也能看），再去服务端刷新。
+    readCache()
     do {
       async let latest = ServerDigestClient.fetchLatest()
       async let past = ServerDigestClient.fetchHistory(limit: 30)
@@ -26,6 +50,7 @@ final class ServerDigestViewModel: ObservableObject {
       history = try await past
       settings = try await current
       message = nil
+      writeCache()
     } catch {
       message = error.localizedDescription
     }
@@ -39,6 +64,7 @@ final class ServerDigestViewModel: ObservableObject {
       digest = try await ServerDigestClient.generate(force: true)
       history = try await ServerDigestClient.fetchHistory(limit: 30)
       message = nil
+      writeCache()
     } catch let error as URLError where error.code == .timedOut {
       // 超时不代表没生成：服务端仍会继续，重新拉一次就能看到。
       message = "请求超时，服务端可能仍在生成，稍后刷新查看。"

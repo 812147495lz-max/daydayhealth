@@ -53,6 +53,7 @@
 		FB960707D3252EE73984CBD4 /* TodayScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = F907BA5293E0F293ADFE7281 /* TodayScreen.swift */; };
 		FBEB4E0B00E0AAF54AFBE77B /* DailyDigest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91FF47091DA17F039B917519 /* DailyDigest.swift */; };
 		154922CA89BC44FCBA8B3AFC /* ServerDigest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D51466FFB49452C98342638 /* ServerDigest.swift */; };
+		E3F93EC127F74200AFC10D48 /* AppSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AD9738F7D8D41CF8621EBC9 /* AppSync.swift */; };
 		CE1D7BBD66D84342A9C04E2A /* ServerDigestScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60C917AB7E4341039CC98786 /* ServerDigestScreen.swift */; };
 /* End PBXBuildFile section */
 
@@ -104,6 +105,7 @@
 		F907BA5293E0F293ADFE7281 /* TodayScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayScreen.swift; sourceTree = "<group>"; };
 		FE80E3F87CB39540234A145A /* HealthSpecialCharts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthSpecialCharts.swift; sourceTree = "<group>"; };
 		0D51466FFB49452C98342638 /* ServerDigest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerDigest.swift; sourceTree = "<group>"; };
+		8AD9738F7D8D41CF8621EBC9 /* AppSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSync.swift; sourceTree = "<group>"; };
 		60C917AB7E4341039CC98786 /* ServerDigestScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerDigestScreen.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -183,6 +185,7 @@
 				702E717786DF5F0F9BE9329C /* AppBackup.swift */,
 				91FF47091DA17F039B917519 /* DailyDigest.swift */,
 				0D51466FFB49452C98342638 /* ServerDigest.swift */,
+				8AD9738F7D8D41CF8621EBC9 /* AppSync.swift */,
 				60C917AB7E4341039CC98786 /* ServerDigestScreen.swift */,
 			);
 			path = DayDayHealth;
@@ -294,6 +297,7 @@
 				CD8B419D417CE4FC7725EC9B /* AppBackup.swift in Sources */,
 				FBEB4E0B00E0AAF54AFBE77B /* DailyDigest.swift in Sources */,
 				154922CA89BC44FCBA8B3AFC /* ServerDigest.swift in Sources */,
+				E3F93EC127F74200AFC10D48 /* AppSync.swift in Sources */,
 				CE1D7BBD66D84342A9C04E2A /* ServerDigestScreen.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -307,7 +311,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = DayDayHealth/DayDayHealth.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 106;
+				CURRENT_PROJECT_VERSION = 107;
 				DEVELOPMENT_TEAM = 3MT529NX4Q;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AppInfo.plist;
@@ -364,7 +368,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = DayDayHealth/DayDayHealth.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 106;
+				CURRENT_PROJECT_VERSION = 107;
 				DEVELOPMENT_TEAM = 3MT529NX4Q;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AppInfo.plist;

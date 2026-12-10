@@ -63,6 +63,8 @@ struct DayDayHealthApp: App {
             await digest.setEnabled(false, store: store)
           }
         }
+        // 后台 Key 有待同步就重试一次（保存时失败会记下来）。
+        await BackgroundKeyUploader.shared.retryPendingIfNeeded()
         // 按缓存的生成时间同步后台日报通知（不调后端）。
         ServerDigestNotifier.syncFromCache()
         digest.loadLatest()
@@ -74,7 +76,10 @@ struct DayDayHealthApp: App {
         }
       }
       .task(id: scenePhase) {
-        if scenePhase == .active { await backup.automaticBackup() }
+        if scenePhase == .active {
+          await AppSync.shared.synchronize()
+          await backup.automaticBackup()
+        }
       }
       #if !targetEnvironment(macCatalyst)
       .task(id: digest.scheduleRevision) { await scheduleWorkoutRefresh() }

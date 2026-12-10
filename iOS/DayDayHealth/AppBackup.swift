@@ -128,6 +128,88 @@ private struct AppBackupArchive: Codable, Sendable {
       files: trimmed, healthQueue: healthQueue, legacyHealthState: legacyHealthState)
   }
 
+  /// 恢复是跨文件 + Preferences 的一次提交：先把旧状态落盘到暂存区，
+  /// 写完新文件和新设置才算提交；中途出错或进程退出，下次启动按暂存区回滚。
+  private struct RestoreManifest: Codable {
+    let files: [String]
+    let keys: [String]
+  }
+
+  private static func restoreStaging(_ digest: String) -> URL {
+    Self.support.appendingPathComponent("AppBackupRecovery/restore-\(digest)")
+  }
+
+  /// 把旧文件和旧设置写进暂存区，再立 in-progress 标记；标记立好后才动正式数据。
+  private func stageRollback(manifest: RestoreManifest, digest: String) throws -> URL {
+    let manager = FileManager.default
+    let staging = Self.restoreStaging(digest)
+    try manager.createDirectory(at: staging.appendingPathComponent("files"), withIntermediateDirectories: true)
+    for path in manifest.files {
+      let url = Self.support.appendingPathComponent(path)
+      guard manager.fileExists(atPath: url.path) else { continue }
+      let target = staging.appendingPathComponent("files").appendingPathComponent(path)
+      try manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data(contentsOf: url).write(to: target, options: [.atomic, .completeFileProtectionUnlessOpen])
+    }
+    var previousPrefs: [String: Data] = [:]
+    for key in manifest.keys {
+      guard let value = UserDefaults.standard.object(forKey: key) else { continue }
+      previousPrefs[key] = try PropertyListSerialization.data(
+        fromPropertyList: ["value": value], format: .binary, options: 0)
+    }
+    try PropertyListSerialization.data(fromPropertyList: previousPrefs, format: .binary, options: 0)
+      .write(to: staging.appendingPathComponent("preferences.plist"), options: [.atomic, .completeFileProtectionUnlessOpen])
+    try JSONEncoder().encode(manifest)
+      .write(to: staging.appendingPathComponent("manifest.json"), options: [.atomic, .completeFileProtectionUnlessOpen])
+    // 标记最后写：只有标记在，才说明快照完整、恢复进行中。
+    try Data().write(to: staging.appendingPathComponent("in-progress"), options: [.atomic])
+    return staging
+  }
+
+  /// 按暂存区把文件和设置恢复到恢复前，并删掉暂存区。
+  private static func rollback(staging: URL) {
+    let manager = FileManager.default
+    guard let manifestData = try? Data(contentsOf: staging.appendingPathComponent("manifest.json")),
+          let manifest = try? JSONDecoder().decode(RestoreManifest.self, from: manifestData) else {
+      try? manager.removeItem(at: staging)
+      return
+    }
+    for path in manifest.files {
+      let url = Self.support.appendingPathComponent(path)
+      let saved = staging.appendingPathComponent("files").appendingPathComponent(path)
+      if manager.fileExists(atPath: saved.path) {
+        try? manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? Data(contentsOf: saved) { try? data.write(to: url, options: .atomic) }
+      } else {
+        try? manager.removeItem(at: url)
+      }
+    }
+    if let data = try? Data(contentsOf: staging.appendingPathComponent("preferences.plist")),
+       let previous = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Data] {
+      for key in manifest.keys {
+        if let encoded = previous[key],
+           let wrapper = try? PropertyListSerialization.propertyList(from: encoded, format: nil) as? [String: Any],
+           let value = wrapper["value"] {
+          UserDefaults.standard.set(value, forKey: key)
+        } else {
+          UserDefaults.standard.removeObject(forKey: key)
+        }
+      }
+    }
+    try? manager.removeItem(at: staging)
+  }
+
+  /// 启动时调用：上次恢复中途退出留下的暂存区，按快照回滚。
+  static func recoverInterruptedRestores() {
+    let manager = FileManager.default
+    let recovery = Self.support.appendingPathComponent("AppBackupRecovery")
+    guard let entries = try? manager.contentsOfDirectory(at: recovery, includingPropertiesForKeys: nil) else { return }
+    for dir in entries where dir.lastPathComponent.hasPrefix("restore-")
+      && manager.fileExists(atPath: dir.appendingPathComponent("in-progress").path) {
+      rollback(staging: dir)
+    }
+  }
+
   @MainActor func restore(account expected: String, identity: String, source: Data) throws {
     let allowedKeys = Self.commonKeys.union([identity, ChatTopicStore.deviceIdentity].map {
       ChatTopicStore.key(for: $0)
@@ -154,31 +236,24 @@ private struct AppBackupArchive: Codable, Sendable {
     try source.write(to: recovery.appendingPathComponent("restored-\(Self.digest(source)).backup"),
       options: [.atomic, .completeFileProtectionUnlessOpen])
 
-    var previous: [String: Data] = [:]
-    var written: [String] = []
-    for path in files.keys {
-      let url = Self.support.appendingPathComponent(path)
-      if manager.fileExists(atPath: url.path) { previous[path] = try Data(contentsOf: url) }
-    }
+    let manifest = RestoreManifest(files: Array(files.keys), keys: Array(allowedKeys))
+    let staging = try stageRollback(manifest: manifest, digest: Self.digest(source))
     do {
       for (path, content) in files {
         let url = Self.support.appendingPathComponent(path)
         try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try content.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
-        written.append(path)
+      }
+      for key in allowedKeys {
+        if let value = values[key] { UserDefaults.standard.set(value, forKey: key) }
+        else { UserDefaults.standard.removeObject(forKey: key) }
       }
     } catch {
-      for path in written {
-        let url = Self.support.appendingPathComponent(path)
-        if let data = previous[path] { try? data.write(to: url, options: .atomic) }
-        else { try? manager.removeItem(at: url) }
-      }
+      Self.rollback(staging: staging)
       throw error
     }
-    for key in allowedKeys {
-      if let value = values[key] { UserDefaults.standard.set(value, forKey: key) }
-      else { UserDefaults.standard.removeObject(forKey: key) }
-    }
+    // 提交：删掉暂存区和 in-progress 标记。
+    try? manager.removeItem(at: staging)
   }
 
   nonisolated static func digest(_ data: Data) -> String {
@@ -201,6 +276,11 @@ private struct ChunkedUploadChunkResponse: Decodable {
 }
 
 @MainActor final class AppBackup: ObservableObject {
+  init() {
+    // 上次恢复中途退出：按暂存区回滚，避免文件和设置停留在混合状态。
+    AppBackupArchive.recoverInterruptedRestores()
+  }
+
   @Published private(set) var busy = false
   @Published private(set) var snapshots: [AppBackupInfo] = []
   @Published private(set) var message: String?
@@ -218,7 +298,8 @@ private struct ChunkedUploadChunkResponse: Decodable {
   }
 
   func automaticBackup() async {
-    guard isEnabled, Date().timeIntervalSince1970 - lastSuccess >= 6 * 3600 else { return }
+    // 整包每周传一次（日常走增量同步）；6 小时整包已废止。
+    guard isEnabled, Date().timeIntervalSince1970 - lastSuccess >= 7 * 24 * 3600 else { return }
     await upload(reload: false)
   }
 
@@ -405,6 +486,16 @@ private struct ChunkedUploadChunkResponse: Decodable {
     let data = prepared.data
     let digest = prepared.digest
     let uploadData = prepared.uploadData
+    // 小包直传：一片就能装下时一次 POST 整包（后端 POST /api/v1/app-backups），
+    // 省掉初始化、分片、完成三次请求；照样用 SHA256 校验（返回的 id 就是解压后 plist 的 SHA256）。
+    if uploadData.count <= chunkSize {
+      let response = try await request(path, credentials: credentials, method: "POST", payload: uploadData)
+      let info = try JSONDecoder().decode(AppBackupInfo.self, from: response)
+      guard info.id == digest, info.bytes == data.count else {
+        throw APIClient.APIError.message("服务器备份校验失败。")
+      }
+      return info
+    }
     // Preserve the deployed chunk protocol: SHA256 of decoded plist, bytes on wire.
     // 分片上传：1MB 一片，绕开 Cloudflare 100 秒上限
     let initBody = try JSONEncoder().encode(ChunkedUploadInit(bytes: uploadData.count, sha256: digest))

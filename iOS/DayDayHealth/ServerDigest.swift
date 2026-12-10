@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwiftUI
 import UserNotifications
@@ -197,6 +198,99 @@ enum ServerDigestClient {
   static func deleteKey() async throws {
     let request = try authorizedRequest(path: "/api/v1/ai-keys/background", method: "DELETE")
     _ = try await perform(request)
+  }
+
+  // MARK: 原子更新 Key + 服务商配置（取代分开传的 uploadKey + pushDirectModel）
+  // 一次同时更新后台 Key 和服务商配置（provider/base_url/model），绑定同一版本，
+  // 一起成功或一起失败，不会出现新 Key 配旧地址。旧版本是 no-op，返回当前状态。
+
+  struct AtomicConfigStatus: Codable, Equatable {
+    let has_key: Bool
+    let fingerprint: String?
+    let version: Int
+    let stored_at: String?
+    let provider: String
+    let base_url: String
+    let model: String
+    let config_version: Int
+  }
+
+  struct AtomicConfigUpdate: Encodable {
+    let key: String
+    let version: Int
+    let fingerprint: String
+    let provider: String?
+    let base_url: String?
+    let model: String?
+  }
+
+  static func uploadKeyAndConfig(
+    key: String, version: Int, fingerprint: String,
+    provider: String?, baseURL: String?, model: String?
+  ) async throws -> AtomicConfigStatus {
+    let body = try JSONEncoder().encode(AtomicConfigUpdate(
+      key: key, version: version, fingerprint: fingerprint,
+      provider: provider, base_url: baseURL, model: model))
+    let request = try authorizedRequest(
+      path: "/api/v1/ai-keys/background/config", method: "PUT", body: body)
+    return try decode(AtomicConfigStatus.self, from: try await perform(request))
+  }
+}
+
+
+// MARK: - 后台 Key 可靠同步
+// Key 必须到 NAS（NAS 用这个账号的 Key 生成日报/做向量）。
+// 保存后立即尝试一次原子更新；失败就记一个待同步标记，下次打开 App（前台）时自动重试，
+// 直到成功为止。只记一个标记，不记原始 Key——重试时从 Keychain 里的 DirectModelConfiguration
+// 现取。界面不加额外的同步状态显示。
+
+@MainActor
+final class BackgroundKeyUploader: ObservableObject {
+  static let shared = BackgroundKeyUploader()
+  private let pendingKey = "wbBackgroundKeyPending"
+  private var inFlight = false
+  private init() {}
+
+  var hasPending: Bool {
+    UserDefaults.standard.bool(forKey: pendingKey)
+  }
+
+  /// 保存模型后调用：记下待同步并立即尝试一次。失败不抛错，留待下次前台重试。
+  func sync() async {
+    UserDefaults.standard.set(true, forKey: pendingKey)
+    await attemptPending()
+  }
+
+  /// 前台时调用：有待同步就重试一次。
+  func retryPendingIfNeeded() async {
+    guard hasPending else { return }
+    await attemptPending()
+  }
+
+  private func attemptPending() async {
+    guard !inFlight, hasPending else { return }
+    inFlight = true
+    defer { inFlight = false }
+    guard let stored = KeychainStore.loadDirectModel() else {
+      UserDefaults.standard.removeObject(forKey: pendingKey)
+      return
+    }
+    let version = Int(Date().timeIntervalSince1970)
+    let fingerprint = SHA256.hash(data: Data(stored.key.utf8))
+      .map { String(format: "%02x", $0) }.joined()
+    do {
+      let presets = try? await ServerDigestClient.fetchProviders()
+      let provider = presets.map {
+        ServerDigestProviderSync.providerID(for: stored.baseURL, presets: $0)
+      }
+      _ = try await ServerDigestClient.uploadKeyAndConfig(
+        key: stored.key, version: version, fingerprint: fingerprint,
+        provider: provider, baseURL: DirectModelConfiguration.normalize(stored.baseURL),
+        model: stored.model)
+      UserDefaults.standard.removeObject(forKey: pendingKey)
+    } catch {
+      // 失败保留待同步，下次前台再试。
+    }
   }
 }
 
