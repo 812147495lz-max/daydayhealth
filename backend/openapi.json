@@ -583,6 +583,52 @@
         ]
       }
     },
+    "/api/v1/ai-keys/background/config": {
+      "put": {
+        "tags": [
+          "ai keys"
+        ],
+        "summary": "Put Background Config",
+        "operationId": "put_background_config_api_v1_ai_keys_background_config_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AtomicConfigUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AtomicConfigStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/digest-settings/providers": {
       "get": {
         "tags": [
@@ -1293,6 +1339,123 @@
   },
   "components": {
     "schemas": {
+      "AtomicConfigStatus": {
+        "properties": {
+          "has_key": {
+            "type": "boolean",
+            "title": "Has Key"
+          },
+          "fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fingerprint"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "default": 0
+          },
+          "stored_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stored At"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "base_url": {
+            "type": "string",
+            "title": "Base Url"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "config_version": {
+            "type": "integer",
+            "title": "Config Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "has_key",
+          "provider",
+          "base_url",
+          "model",
+          "config_version"
+        ],
+        "title": "AtomicConfigStatus"
+      },
+      "AtomicConfigUpdate": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 8192,
+            "title": "Key"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "fingerprint": {
+            "type": "string",
+            "title": "Fingerprint"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "version",
+          "fingerprint"
+        ],
+        "title": "AtomicConfigUpdate"
+      },
       "BackupInfo": {
         "properties": {
           "id": {

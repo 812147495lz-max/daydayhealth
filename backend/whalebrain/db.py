@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -60,6 +60,8 @@ CREATE TABLE IF NOT EXISTS user_ai_keys (
 );
 
 -- Daily AI digest configuration and generated reports.
+-- config_version is the version of the last atomic Key+provider update
+-- (PUT /api/v1/ai-keys/background/config); plain settings updates leave it.
 CREATE TABLE IF NOT EXISTS digest_settings (
     user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     provider   TEXT NOT NULL DEFAULT 'openai',
@@ -68,6 +70,7 @@ CREATE TABLE IF NOT EXISTS digest_settings (
     hour       INTEGER NOT NULL DEFAULT 6 CHECK(hour BETWEEN 0 AND 23),
     timezone   TEXT NOT NULL DEFAULT 'Asia/Shanghai',
     enabled    INTEGER NOT NULL DEFAULT 1,
+    config_version INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -85,6 +88,10 @@ CREATE TABLE IF NOT EXISTS daily_digests (
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL,
     generated_at    TEXT,
+    -- Atomic generation claim (one in-flight generation per user+date).
+    -- claimed_by is a per-attempt owner id; only the owner may finalize.
+    claimed_by      TEXT,
+    claimed_at      TEXT,
     PRIMARY KEY (user_id, digest_date)
 );
 CREATE INDEX IF NOT EXISTS idx_daily_digests_user_date
@@ -289,6 +296,31 @@ def init_db(path: str) -> None:
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             (str(SCHEMA_VERSION),),
         )
+        # Additive migrations for databases created before schema v5.
+        for table, column, ddl in (
+            (
+                "digest_settings",
+                "config_version",
+                "ALTER TABLE digest_settings ADD COLUMN config_version "
+                "INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "daily_digests",
+                "claimed_by",
+                "ALTER TABLE daily_digests ADD COLUMN claimed_by TEXT",
+            ),
+            (
+                "daily_digests",
+                "claimed_at",
+                "ALTER TABLE daily_digests ADD COLUMN claimed_at TEXT",
+            ),
+        ):
+            columns = {
+                row["name"]
+                for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+            }
+            if column not in columns:
+                conn.execute(ddl)
     finally:
         conn.close()
 

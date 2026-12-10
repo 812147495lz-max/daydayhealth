@@ -27,7 +27,9 @@ services:
     volumes:
       - ./runtime:/var/lib/whalebrain
       - /vol1/1000/docker/whalebrain-secrets:/run/whalebrain-secrets:ro
-      - /vol1/1000/docker:/config
+      # The API only reads the user list (WHALEBRAIN_USER_CSV). Mount just
+      # that one file, read-only, instead of the whole Docker app dir.
+      - /vol1/1000/docker/yonghu.csv:/config/yonghu.csv:ro
       - /vol1/1000/docker/whalebrain-profiles:/var/lib/whalebrain/profiles
       - /vol1/1000/docker/whalebrain-archive:/var/lib/whalebrain/archive
     healthcheck:

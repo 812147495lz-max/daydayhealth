@@ -229,3 +229,160 @@ def test_provider_autofill_and_manual_override(client):
     assert r.json()["provider"] == "deepseek"
     assert r.json()["base_url"] == "https://my-proxy.example/v1"
     assert r.json()["model"] == "my-deepseek-model"
+
+
+# --- HTTPS-only base_url + SSRF guard ---
+
+def test_http_base_url_is_rejected(client):
+    assert _settings(client, base_url="http://api.deepseek.com/v1").status_code == 400
+    assert _settings(client, provider="custom",
+                      base_url="http://proxy.example/v1",
+                      model="m").status_code == 400
+    # https custom still works.
+    assert _settings(client, provider="custom",
+                      base_url="https://proxy.example/v1",
+                      model="m").status_code == 200
+
+
+def test_ssrf_guard_rejects_non_public_hosts():
+    for url in (
+        "https://127.0.0.1/v1",
+        "https://10.0.0.5/v1",
+        "https://192.168.1.1/v1",
+        "https://172.16.0.9/v1",
+        "https://169.254.169.254/latest/meta-data/",
+        "https://[::1]/v1",
+        "http://api.openai.com/v1",
+        "https://user:pass@api.openai.com/v1",
+        "https://",
+    ):
+        with pytest.raises(digests.ProviderError):
+            digests._check_provider_url(url)
+
+
+def test_ssrf_guard_allows_public_ip_literal():
+    # Literal public IPs need no DNS and pass.
+    digests._check_provider_url("https://8.8.8.8/v1")
+
+
+def test_ssrf_guard_uses_dns_result(monkeypatch):
+    real_getaddrinfo = __import__("socket").getaddrinfo
+
+    def private_host(host, port, *args, **kwargs):
+        return [(2, 1, 6, "", ("10.1.2.3", port))]
+
+    def public_host(host, port, *args, **kwargs):
+        return [(2, 1, 6, "", ("93.184.216.34", port))]
+
+    monkeypatch.setattr("socket.getaddrinfo", private_host)
+    with pytest.raises(digests.ProviderError):
+        digests._check_provider_url("https://provider.example/v1")
+
+    monkeypatch.setattr("socket.getaddrinfo", public_host)
+    digests._check_provider_url("https://provider.example/v1")
+
+    def unresolvable(host, port, *args, **kwargs):
+        import socket as _socket
+        raise _socket.gaierror("no such host")
+
+    monkeypatch.setattr("socket.getaddrinfo", unresolvable)
+    with pytest.raises(digests.ProviderError) as excinfo:
+        digests._check_provider_url("https://missing.example/v1")
+    assert excinfo.value.retryable is True
+    monkeypatch.setattr("socket.getaddrinfo", real_getaddrinfo)
+
+
+def test_redirects_are_refused():
+    handler = digests._NoRedirectHandler()
+    with pytest.raises(digests.ProviderError):
+        handler.redirect_request(None, None, 302, "Found", {}, "https://evil.example/")
+
+
+# --- Atomic digest task claim ---
+
+def _insert_digest(env, user_id, digest_date, status, updated_at, attempts=0):
+    conn = db.connect(env.db_path)
+    try:
+        conn.execute(
+            "INSERT INTO daily_digests(user_id, digest_date, status, content, error,"
+            " attempts, next_attempt_at, provider, model, created_at, updated_at,"
+            " generated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (user_id, digest_date, status, None, None, attempts, None,
+             "openai", "gpt-4o-mini", updated_at, updated_at, None),
+        )
+    finally:
+        conn.close()
+
+
+def test_claim_first_wins_and_stale_is_reclaimable(env):
+    from datetime import timedelta
+    now = datetime(2026, 12, 8, 6, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+    conn = db.connect(env.db_path)
+    try:
+        assert digests.claim_digest(conn, env.wb_a, "2026-12-08", "owner-1", now)
+        # Second claim while the first is fresh: refused.
+        assert not digests.claim_digest(conn, env.wb_a, "2026-12-08", "owner-2", now)
+        # Ready + no force: refused. Ready + force: allowed.
+        conn.execute(
+            "UPDATE daily_digests SET status='ready', claimed_by=NULL, claimed_at=NULL,"
+            " updated_at=? WHERE user_id=? AND digest_date=?",
+            (digests._iso(now), env.wb_a, "2026-12-08"),
+        )
+        assert not digests.claim_digest(conn, env.wb_a, "2026-12-08", "owner-3", now)
+        assert digests.claim_digest(
+            conn, env.wb_a, "2026-12-08", "owner-3", now, force=True
+        )
+        # Stale generating: reclaimable after 15 minutes.
+        stale = now - timedelta(minutes=16)
+        conn.execute(
+            "UPDATE daily_digests SET status='generating', updated_at=?",
+            (digests._iso(stale),),
+        )
+        assert digests.claim_digest(conn, env.wb_a, "2026-12-08", "owner-4", now)
+        # Fresh generating again: refused.
+        assert not digests.claim_digest(conn, env.wb_a, "2026-12-08", "owner-5", now)
+    finally:
+        conn.close()
+
+
+def test_concurrent_generate_calls_provider_once(env, monkeypatch):
+    import threading
+    import time
+
+    _store_key(env)
+    calls = []
+
+    def slow_provider(values, key, context):
+        calls.append(1)
+        time.sleep(0.3)
+        return "# 今日日报\n并发只调一次。"
+
+    monkeypatch.setattr(digests, "call_provider", slow_provider)
+    now = datetime(2026, 12, 8, 6, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+    results = []
+
+    def run():
+        conn = db.connect(env.db_path)
+        try:
+            results.append(digests.generate_for_user(conn, env.settings, env.wb_a, now=now))
+        finally:
+            conn.close()
+
+    first = threading.Thread(target=run)
+    first.start()
+    time.sleep(0.05)  # let the first thread claim, then start the second
+    second = threading.Thread(target=run)
+    second.start()
+    first.join(timeout=10)
+    second.join(timeout=10)
+    assert len(calls) == 1
+    assert len(results) == 2
+    assert any(r["status"] == "ready" for r in results)
+    conn = db.connect(env.db_path)
+    try:
+        row = digests.get_digest(conn, env.wb_a, "2026-12-08")
+    finally:
+        conn.close()
+    assert row["status"] == "ready"
+    assert row["attempts"] == 1
+    assert "并发只调一次" in row["content"]

@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import logging
 import os
 import plistlib
+import socket
 import sqlite3
 import urllib.error
+import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -29,6 +33,8 @@ DEFAULT_MODEL = "gpt-4o-mini"
 DEFAULT_HOUR = 6
 DEFAULT_TIMEZONE = "Asia/Shanghai"
 MAX_ATTEMPTS = max(1, int(os.environ.get("AI_DIGEST_MAX_ATTEMPTS", "4")))
+# A 'generating' row older than this may be reclaimed: its owner is gone.
+STALE_GENERATING = timedelta(minutes=15)
 MAX_CONTEXT_CHARS = max(4000, int(os.environ.get("AI_DIGEST_MAX_CONTEXT_CHARS", "120000")))
 PROVIDER_TIMEOUT = float(os.environ.get("AI_DIGEST_TIMEOUT_SECONDS", "120"))
 MAX_TOKENS = max(128, int(os.environ.get("AI_DIGEST_MAX_TOKENS", "1200")))
@@ -245,6 +251,7 @@ def default_settings() -> dict[str, Any]:
         "hour": DEFAULT_HOUR,
         "timezone": DEFAULT_TIMEZONE,
         "enabled": True,
+        "config_version": 0,
         "created_at": None,
         "updated_at": None,
     }
@@ -258,6 +265,7 @@ def _settings_from_row(row: sqlite3.Row) -> dict[str, Any]:
         "hour": int(row["hour"]),
         "timezone": str(row["timezone"]),
         "enabled": bool(row["enabled"]),
+        "config_version": int(row["config_version"]) if "config_version" in row.keys() else 0,
         "created_at": str(row["created_at"]),
         "updated_at": str(row["updated_at"]),
     }
@@ -265,7 +273,7 @@ def _settings_from_row(row: sqlite3.Row) -> dict[str, Any]:
 
 def effective_settings(conn: sqlite3.Connection, user_id: str) -> dict[str, Any]:
     row = conn.execute(
-        "SELECT provider, base_url, model, hour, timezone, enabled, created_at, updated_at "
+        "SELECT provider, base_url, model, hour, timezone, enabled, config_version, created_at, updated_at "
         "FROM digest_settings WHERE user_id=?",
         (user_id,),
     ).fetchone()
@@ -303,8 +311,10 @@ def _validate_settings(payload: DigestSettingsIn) -> dict[str, Any]:
     preset = PROVIDERS[provider]
     base_url = raw_base or _clean_base(str(preset.get("base_url") or ""))
     model = raw_model or str(preset.get("model") or "")
-    if not base_url.startswith(("http://", "https://")) or len(base_url) > 500:
-        raise HTTPException(400, "Invalid base_url")
+    # HTTPS only: a custom base_url must never carry the API key and personal
+    # data in cleartext. All built-in presets are https.
+    if not base_url.startswith("https://") or len(base_url) > 500:
+        raise HTTPException(400, "Invalid base_url: https only")
     if not model or len(model) > 200:
         raise HTTPException(400, "Invalid model")
     if isinstance(payload.hour, bool) or not 0 <= payload.hour <= 23:
@@ -320,35 +330,53 @@ def _validate_settings(payload: DigestSettingsIn) -> dict[str, Any]:
     }
 
 
-def save_settings(conn: sqlite3.Connection, user_id: str, values: dict[str, Any]) -> dict[str, Any]:
+def _save_settings_in_txn(
+    conn: sqlite3.Connection,
+    user_id: str,
+    values: dict[str, Any],
+    config_version: int | None = None,
+) -> dict[str, Any]:
+    """Write digest settings inside an already-open transaction.
+
+    ``config_version`` is only set by the atomic Key+config endpoint; a plain
+    settings update leaves the stored version untouched.
+    """
     now = _iso(_utcnow())
-    with db.transaction(conn):
-        conn.execute(
-            """INSERT INTO digest_settings(
-                 user_id, provider, base_url, model, hour, timezone, enabled,
-                 created_at, updated_at)
-               VALUES(?,?,?,?,?,?,?,?,?)
-               ON CONFLICT(user_id) DO UPDATE SET
-                 provider=excluded.provider,
-                 base_url=excluded.base_url,
-                 model=excluded.model,
-                 hour=excluded.hour,
-                 timezone=excluded.timezone,
-                 enabled=excluded.enabled,
-                 updated_at=excluded.updated_at""",
-            (
-                user_id,
-                values["provider"],
-                values["base_url"],
-                values["model"],
-                values["hour"],
-                values["timezone"],
-                1 if values["enabled"] else 0,
-                now,
-                now,
-            ),
-        )
+    if config_version is None:
+        config_version = effective_settings(conn, user_id).get("config_version", 0)
+    conn.execute(
+        """INSERT INTO digest_settings(
+             user_id, provider, base_url, model, hour, timezone, enabled,
+             config_version, created_at, updated_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             provider=excluded.provider,
+             base_url=excluded.base_url,
+             model=excluded.model,
+             hour=excluded.hour,
+             timezone=excluded.timezone,
+             enabled=excluded.enabled,
+             config_version=excluded.config_version,
+             updated_at=excluded.updated_at""",
+        (
+            user_id,
+            values["provider"],
+            values["base_url"],
+            values["model"],
+            values["hour"],
+            values["timezone"],
+            1 if values["enabled"] else 0,
+            int(config_version),
+            now,
+            now,
+        ),
+    )
     return effective_settings(conn, user_id)
+
+
+def save_settings(conn: sqlite3.Connection, user_id: str, values: dict[str, Any]) -> dict[str, Any]:
+    with db.transaction(conn):
+        return _save_settings_in_txn(conn, user_id, values)
 
 
 def _digest_dict(row: sqlite3.Row) -> dict[str, Any]:
@@ -388,30 +416,113 @@ def _upsert_digest(
     provider: str | None = None,
     model: str | None = None,
     generated_at: str | None = None,
-) -> dict[str, Any]:
+    owner: str | None = None,
+) -> dict[str, Any] | None:
+    """Write a digest row.
+
+    With ``owner`` set, only the generation that owns the claim may
+    finalize: if the claim was lost to another generation the update
+    affects zero rows and this returns None, so the stale result is
+    discarded instead of clobbering the new owner's row.
+    """
     now = _iso(_utcnow())
     with db.transaction(conn):
-        conn.execute(
-            """INSERT INTO daily_digests(
-                 user_id, digest_date, status, content, error, attempts,
-                 next_attempt_at, provider, model, created_at, updated_at, generated_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-               ON CONFLICT(user_id, digest_date) DO UPDATE SET
-                 status=excluded.status,
-                 content=excluded.content,
-                 error=excluded.error,
-                 attempts=excluded.attempts,
-                 next_attempt_at=excluded.next_attempt_at,
-                 provider=excluded.provider,
-                 model=excluded.model,
-                 updated_at=excluded.updated_at,
-                 generated_at=excluded.generated_at""",
-            (
-                user_id, digest_date, status, content, error, attempts,
-                next_attempt_at, provider, model, now, now, generated_at,
-            ),
-        )
+        if owner is not None:
+            cur = conn.execute(
+                """UPDATE daily_digests SET
+                     status=?, content=?, error=?, attempts=?,
+                     next_attempt_at=?, provider=?, model=?,
+                     updated_at=?, generated_at=?,
+                     claimed_by=NULL, claimed_at=NULL
+                   WHERE user_id=? AND digest_date=? AND claimed_by=?""",
+                (
+                    status, content, error, attempts,
+                    next_attempt_at, provider, model, now, generated_at,
+                    user_id, digest_date, owner,
+                ),
+            )
+            if cur.rowcount == 0:
+                return None
+        else:
+            conn.execute(
+                """INSERT INTO daily_digests(
+                     user_id, digest_date, status, content, error, attempts,
+                     next_attempt_at, provider, model, created_at, updated_at, generated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(user_id, digest_date) DO UPDATE SET
+                     status=excluded.status,
+                     content=excluded.content,
+                     error=excluded.error,
+                     attempts=excluded.attempts,
+                     next_attempt_at=excluded.next_attempt_at,
+                     provider=excluded.provider,
+                     model=excluded.model,
+                     updated_at=excluded.updated_at,
+                     generated_at=excluded.generated_at""",
+                (
+                    user_id, digest_date, status, content, error, attempts,
+                    next_attempt_at, provider, model, now, now, generated_at,
+                ),
+            )
     return get_digest(conn, user_id, digest_date) or {}
+
+
+def claim_digest(
+    conn: sqlite3.Connection,
+    user_id: str,
+    digest_date: str,
+    owner: str,
+    now: datetime,
+    *,
+    force: bool = False,
+    provider: str | None = None,
+    model: str | None = None,
+) -> bool:
+    """Atomically claim the (user, date) digest generation.
+
+    At most one generation runs at a time: a manual generate and the
+    scheduled worker serialize on this claim instead of both calling the
+    paid provider API. A stale 'generating' row (older than
+    STALE_GENERATING) may be reclaimed; a fresh one blocks. 'ready' may
+    only be reclaimed with force=True. Returns True when this caller owns
+    the generation. The BEGIN IMMEDIATE transaction makes the check and
+    the claim one atomic step across processes.
+    """
+    stamp = _iso(now)
+    with db.transaction(conn):
+        row = conn.execute(
+            "SELECT status, updated_at FROM daily_digests WHERE user_id=? AND digest_date=?",
+            (user_id, digest_date),
+        ).fetchone()
+        if row is None:
+            conn.execute(
+                """INSERT INTO daily_digests(
+                     user_id, digest_date, status, content, error, attempts,
+                     next_attempt_at, provider, model, created_at, updated_at,
+                     generated_at, claimed_by, claimed_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    user_id, digest_date, "generating", None, None, 0, None,
+                    provider, model, stamp, stamp, None, owner, stamp,
+                ),
+            )
+            return True
+        status = str(row["status"])
+        if status == "ready" and not force:
+            return False
+        if status == "generating":
+            try:
+                updated = datetime.fromisoformat(str(row["updated_at"]).replace("Z", "+00:00"))
+            except ValueError:
+                updated = now
+            if (now - updated) < STALE_GENERATING:
+                return False
+        conn.execute(
+            "UPDATE daily_digests SET status='generating', claimed_by=?, claimed_at=?, "
+            "updated_at=? WHERE user_id=? AND digest_date=?",
+            (owner, stamp, stamp, user_id, digest_date),
+        )
+        return True
 
 
 def _local_date(values: dict[str, Any], now: datetime) -> tuple[str, datetime]:
@@ -654,7 +765,58 @@ def _provider_url(base_url: str) -> str:
     return base + "/chat/completions"
 
 
+def _check_provider_url(base_url: str) -> None:
+    """SSRF guard for a user-supplied AI base URL.
+
+    Raises ProviderError when the URL is not a plain public https endpoint:
+    wrong scheme, embedded credentials, or a host that resolves to a
+    non-public address (loopback, private LAN, link-local incl. cloud
+    metadata 169.254.169.254, reserved, multicast). DNS is resolved here,
+    at call time, so a record that later flips to an internal address is
+    still caught on the next call.
+    """
+    try:
+        parsed = urllib.parse.urlparse(base_url)
+    except ValueError:
+        raise ProviderError(0, "invalid provider URL", False) from None
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ProviderError(0, "provider URL must be https with a host", False)
+    if parsed.username or parsed.password:
+        raise ProviderError(0, "provider URL must not contain credentials", False)
+    host = parsed.hostname
+    try:
+        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+    except socket.gaierror:
+        raise ProviderError(0, f"provider host does not resolve: {host}", True) from None
+    if not infos:
+        raise ProviderError(0, f"provider host does not resolve: {host}", True)
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        try:
+            address = ipaddress.ip_address(sockaddr[0])
+        except ValueError:
+            raise ProviderError(0, f"provider host resolves oddly: {host}", False) from None
+        if not address.is_global:
+            raise ProviderError(
+                0, f"provider host resolves to a non-public address: {host}", False
+            )
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects: a provider must not bounce the key to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+        raise ProviderError(0, f"provider redirected (HTTP {code}); refusing", False)
+
+
+def _provider_opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(_NoRedirectHandler())
+
+
 def call_provider(values: dict[str, Any], api_key: str, context: str) -> str:
+    _check_provider_url(values["base_url"])
     payload = {
         "model": values["model"],
         "temperature": 0.4,
@@ -674,8 +836,10 @@ def call_provider(values: dict[str, Any], api_key: str, context: str) -> str:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=PROVIDER_TIMEOUT) as response:
+        with _provider_opener().open(request, timeout=PROVIDER_TIMEOUT) as response:
             body = response.read().decode("utf-8", "replace")
+    except ProviderError:
+        raise
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:300]
         retryable = exc.code in (408, 429) or exc.code >= 500
@@ -709,6 +873,21 @@ def generate_for_user(
     if current and current["status"] == "generating" and not force:
         return current
 
+    # Atomic claim: if another generation (manual or scheduled) already owns
+    # this (user, date), return its row instead of calling the provider twice.
+    owner = uuid.uuid4().hex
+    if not claim_digest(
+        conn, user_id, digest_date, owner, now, force=force,
+        provider=settings["provider"], model=settings["model"],
+    ):
+        fresh = get_digest(conn, user_id, digest_date)
+        return fresh or current or {}
+
+    def _finalize(result: dict[str, Any] | None) -> dict[str, Any]:
+        # Claim lost mid-flight (e.g. a stale reclaim took over): discard
+        # this result and report the row the new owner wrote.
+        return result or get_digest(conn, user_id, digest_date) or {}
+
     try:
         key = ai_keys.load_background_key(conn, user_id)
     except Exception:
@@ -720,18 +899,13 @@ def generate_for_user(
     if not key:
         content = "未配置后台 Key" if not decrypt_error else "生成失败"
         error = None if not decrypt_error else "后台 Key 无法解密，请重新保存"
-        return _upsert_digest(
+        return _finalize(_upsert_digest(
             conn, user_id, digest_date, status="no_key" if not decrypt_error else "failed",
             content=content, error=error, attempts=0, provider=settings["provider"],
-            model=settings["model"],
-        )
+            model=settings["model"], owner=owner,
+        ))
 
     attempts = (current["attempts"] if current else 0) + 1
-    _upsert_digest(
-        conn, user_id, digest_date, status="generating",
-        content=current["content"] if current else None,
-        error=None, attempts=attempts, provider=settings["provider"], model=settings["model"],
-    )
     try:
         context = collect_context(conn, app_settings, user_id)
         values = dict(settings)
@@ -741,24 +915,25 @@ def generate_for_user(
         next_at = None
         if exc.retryable and attempts < MAX_ATTEMPTS:
             next_at = _iso(now + timedelta(minutes=5 * attempts))
-        return _upsert_digest(
+        return _finalize(_upsert_digest(
             conn, user_id, digest_date, status="failed", content="生成失败",
             error=exc.message[:500], attempts=attempts, next_attempt_at=next_at,
-            provider=settings["provider"], model=settings["model"],
-        )
+            provider=settings["provider"], model=settings["model"], owner=owner,
+        ))
     except Exception as exc:  # noqa: BLE001
         logger.exception("digest.generate_failed user_id=%s", user_id)
         next_at = _iso(now + timedelta(minutes=5 * attempts)) if attempts < MAX_ATTEMPTS else None
-        return _upsert_digest(
+        return _finalize(_upsert_digest(
             conn, user_id, digest_date, status="failed", content="生成失败",
             error=f"{type(exc).__name__}: {exc}"[:500], attempts=attempts,
             next_attempt_at=next_at, provider=settings["provider"], model=settings["model"],
-        )
-    return _upsert_digest(
+            owner=owner,
+        ))
+    return _finalize(_upsert_digest(
         conn, user_id, digest_date, status="ready", content=content, error=None,
         attempts=attempts, provider=settings["provider"], model=settings["model"],
-        generated_at=_iso(_utcnow()),
-    )
+        generated_at=_iso(_utcnow()), owner=owner,
+    ))
 
 
 def run_due(app_settings: Any, now: datetime | None = None) -> dict[str, int]:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import fcntl
-import gzip
 import hashlib
 import json
 import os
@@ -195,16 +194,53 @@ def _history_latest_date(blob) -> float | None:
 
 
 def _maybe_gunzip(payload: bytes) -> bytes:
-    """Accept gzipped uploads; SHA is defined over the uncompressed plist."""
+    """Accept gzipped uploads; SHA is defined over the uncompressed plist.
+
+    Decompresses as a stream with a hard output cap: a gzip bomb (a small
+    upload expanding to gigabytes) is rejected as soon as the output
+    passes MAX_BYTES instead of being fully inflated into memory first.
+    Trailing data after the gzip member is rejected, as is a truncated
+    stream.
+    """
     if len(payload) < 2 or payload[0] != 0x1F or payload[1] != 0x8B:
         return payload
+    decompressor = zlib.decompressobj(wbits=31)  # gzip wrapper
+    out = bytearray()
     try:
-        data = gzip.decompress(payload)
+        for start in range(0, len(payload), 65536):
+            chunk = payload[start : start + 65536]
+            if decompressor.eof:
+                raise HTTPException(
+                    400, "Backup content error: gzip cannot be decompressed"
+                )
+            budget = MAX_BYTES + 1 - len(out)
+            out.extend(decompressor.decompress(chunk, budget))
+            if len(out) > MAX_BYTES:
+                raise HTTPException(
+                    400, "Backup content error: decompressed backup is too large"
+                )
+            if decompressor.unconsumed_tail:
+                # Output budget hit mid-stream: the rest would only grow it.
+                raise HTTPException(
+                    400, "Backup content error: decompressed backup is too large"
+                )
+        if not decompressor.eof:
+            raise HTTPException(400, "Backup content error: gzip cannot be decompressed")
+        if decompressor.unused_data:
+            # Trailing bytes after the gzip member.
+            raise HTTPException(400, "Backup content error: gzip cannot be decompressed")
+        tail = decompressor.flush()
+        if tail:
+            out.extend(tail)
+            if len(out) > MAX_BYTES:
+                raise HTTPException(
+                    400, "Backup content error: decompressed backup is too large"
+                )
+    except HTTPException:
+        raise
     except (OSError, EOFError, zlib.error):
         raise HTTPException(400, "Backup content error: gzip cannot be decompressed") from None
-    if len(data) > MAX_BYTES:
-        raise HTTPException(400, "Backup content error: decompressed backup is too large")
-    return data
+    return bytes(out)
 
 
 def _check_incremental(conn: sqlite3.Connection, user_id: str, payload: bytes) -> None:

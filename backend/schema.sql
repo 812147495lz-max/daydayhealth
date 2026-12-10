@@ -36,6 +36,8 @@ CREATE TABLE daily_digests (
     created_at      TEXT NOT NULL,
     updated_at      TEXT NOT NULL,
     generated_at    TEXT,
+    claimed_by      TEXT,
+    claimed_at      TEXT,
     PRIMARY KEY (user_id, digest_date)
 );
 CREATE TABLE digest_settings (
@@ -46,6 +48,7 @@ CREATE TABLE digest_settings (
     hour       INTEGER NOT NULL DEFAULT 6 CHECK(hour BETWEEN 0 AND 23),
     timezone   TEXT NOT NULL DEFAULT 'Asia/Shanghai',
     enabled    INTEGER NOT NULL DEFAULT 1,
+    config_version INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -70,7 +73,7 @@ CREATE TABLE schema_meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
-INSERT INTO "schema_meta" VALUES('schema_version','4');
+INSERT INTO "schema_meta" VALUES('schema_version','5');
 CREATE TABLE sync_runs (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at  TEXT NOT NULL,

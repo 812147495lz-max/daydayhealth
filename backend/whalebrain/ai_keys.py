@@ -109,6 +109,61 @@ def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _store_key_in_txn(
+    conn: sqlite3.Connection,
+    user_id: str,
+    scope: str,
+    key: str,
+    version: int,
+    fingerprint: str,
+    master_key: bytes,
+) -> dict:
+    """Store/refresh a key inside an already-open transaction.
+
+    Only accepts a version newer than the stored one. Returns the stored row
+    info (has_key/fingerprint/version/stored_at). Raises HTTPException(400)
+    on bad input. Never logs the key. Use :func:`_store_key` for the
+    standalone call; the atomic Key+config endpoint calls this directly so
+    the key write and the settings write commit or roll back together.
+    """
+    if not key or len(key.encode("utf-8")) > MAX_KEY_BYTES:
+        raise HTTPException(400, "API key is empty or too long")
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise HTTPException(400, "version must be a positive integer")
+    if not FINGERPRINT_RE.fullmatch(fingerprint or ""):
+        raise HTTPException(400, "fingerprint must be a 64-char lowercase hex SHA256")
+    if fingerprint_of(key) != fingerprint:
+        raise HTTPException(400, "fingerprint does not match the key")
+    now = _utcnow()
+    row = conn.execute(
+        "SELECT version, fingerprint, updated_at AS stored_at FROM user_ai_keys "
+        "WHERE user_id=? AND scope=?",
+        (user_id, scope),
+    ).fetchone()
+    if row is not None and version <= int(row["version"]):
+        # Stale or duplicate upload: do not overwrite. Return current state.
+        return {
+            "has_key": True,
+            "fingerprint": str(row["fingerprint"]),
+            "version": int(row["version"]),
+            "stored_at": str(row["stored_at"]),
+        }
+    nonce, ciphertext = _encrypt(master_key, user_id, scope, key)
+    if row is None:
+        conn.execute(
+            "INSERT INTO user_ai_keys(user_id, scope, ciphertext, nonce, version, fingerprint, created_at, updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (user_id, scope, ciphertext, nonce, version, fingerprint, now, now),
+        )
+    else:
+        conn.execute(
+            "UPDATE user_ai_keys SET ciphertext=?, nonce=?, version=?, fingerprint=?, updated_at=? "
+            "WHERE user_id=? AND scope=?",
+            (ciphertext, nonce, version, fingerprint, now, user_id, scope),
+        )
+    return {"has_key": True, "fingerprint": fingerprint, "version": version, "stored_at": now}
+
+
 def _store_key(
     conn: sqlite3.Connection,
     user_id: str,
@@ -123,43 +178,8 @@ def _store_key(
     Returns the stored row info (has_key/fingerprint/version/stored_at).
     Raises HTTPException(400) on bad input. Never logs the key.
     """
-    if not key or len(key.encode("utf-8")) > MAX_KEY_BYTES:
-        raise HTTPException(400, "API key is empty or too long")
-    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
-        raise HTTPException(400, "version must be a positive integer")
-    if not FINGERPRINT_RE.fullmatch(fingerprint or ""):
-        raise HTTPException(400, "fingerprint must be a 64-char lowercase hex SHA256")
-    if fingerprint_of(key) != fingerprint:
-        raise HTTPException(400, "fingerprint does not match the key")
-    now = _utcnow()
     with db.transaction(conn):
-        row = conn.execute(
-            "SELECT version, fingerprint, updated_at AS stored_at FROM user_ai_keys "
-            "WHERE user_id=? AND scope=?",
-            (user_id, scope),
-        ).fetchone()
-        if row is not None and version <= int(row["version"]):
-            # Stale or duplicate upload: do not overwrite. Return current state.
-            return {
-                "has_key": True,
-                "fingerprint": str(row["fingerprint"]),
-                "version": int(row["version"]),
-                "stored_at": str(row["stored_at"]),
-            }
-        nonce, ciphertext = _encrypt(master_key, user_id, scope, key)
-        if row is None:
-            conn.execute(
-                "INSERT INTO user_ai_keys(user_id, scope, ciphertext, nonce, version, fingerprint, created_at, updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?)",
-                (user_id, scope, ciphertext, nonce, version, fingerprint, now, now),
-            )
-        else:
-            conn.execute(
-                "UPDATE user_ai_keys SET ciphertext=?, nonce=?, version=?, fingerprint=?, updated_at=? "
-                "WHERE user_id=? AND scope=?",
-                (ciphertext, nonce, version, fingerprint, now, user_id, scope),
-            )
-    return {"has_key": True, "fingerprint": fingerprint, "version": version, "stored_at": now}
+        return _store_key_in_txn(conn, user_id, scope, key, version, fingerprint, master_key)
 
 
 def load_background_key(conn: sqlite3.Connection, user_id: str) -> str | None:

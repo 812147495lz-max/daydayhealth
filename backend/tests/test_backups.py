@@ -292,3 +292,41 @@ def test_prune_keeps_newest_per_iso_week_for_7_to_30_days(env):
         assert digests[1] not in left
     finally:
         conn.close()
+
+
+# --- Streaming gunzip with an output cap ---
+
+def test_gunzip_bomb_is_rejected_without_inflating():
+    import pytest as _pytest
+    from fastapi import HTTPException as _HTTPException
+    # 200 MB of zeros compresses to ~200 KB; must be rejected at the 64 MB cap.
+    bomb = gzip.compress(b"\0" * (200 * 1024 * 1024))
+    assert len(bomb) < 1024 * 1024
+    with _pytest.raises(_HTTPException) as excinfo:
+        backups._maybe_gunzip(bomb)
+    assert excinfo.value.status_code == 400
+
+
+def test_gunzip_round_trip_at_limit_and_over():
+    raw = bytes(1024)
+    assert backups._maybe_gunzip(gzip.compress(raw)) == raw
+    at_limit = b"\0" * backups.MAX_BYTES
+    assert backups._maybe_gunzip(gzip.compress(at_limit)) == at_limit
+    import pytest as _pytest
+    from fastapi import HTTPException as _HTTPException
+    over = b"\0" * (backups.MAX_BYTES + 1)
+    with _pytest.raises(_HTTPException) as excinfo:
+        backups._maybe_gunzip(gzip.compress(over))
+    assert excinfo.value.status_code == 400
+
+
+def test_gunzip_truncated_and_trailing_data_are_400():
+    import pytest as _pytest
+    from fastapi import HTTPException as _HTTPException
+    good = gzip.compress(b"hello world")
+    with _pytest.raises(_HTTPException):
+        backups._maybe_gunzip(good[:-5])
+    with _pytest.raises(_HTTPException):
+        backups._maybe_gunzip(good + b"trailing-garbage")
+    # Non-gzip payloads pass through untouched.
+    assert backups._maybe_gunzip(b"plain-bytes") == b"plain-bytes"
