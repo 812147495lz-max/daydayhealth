@@ -568,19 +568,32 @@ def _compact(value: Any, limit: int) -> str:
     return text[:limit]
 
 
-def _backup_parts(conn: sqlite3.Connection, user_id: str, budget: int) -> list[str]:
-    row = conn.execute(
-        "SELECT payload FROM app_backups WHERE user_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
-        (user_id,),
-    ).fetchone()
-    if row is None:
-        return ["无 App 快照备份。"]
-    try:
-        archive = plistlib.loads(bytes(row["payload"]))
-    except Exception:
-        return ["最新 App 快照无法解析。"]
-    if not isinstance(archive, dict):
-        return ["最新 App 快照格式无法识别。"]
+def _sync_parts(conn: sqlite3.Connection, user_id: str, budget: int) -> list[str]:
+    """Digest context from the incremental-sync store, not the backup bplist.
+
+    Reads the structured app-sync records (meals, chat messages, summaries,
+    long-term memories, synced preferences, past digest reports). Each kind
+    is capped like the old backup reader was (last 40 meals/messages/
+    memories, last 10 summaries, last 3 reports).
+    """
+    kinds = ("meal", "message", "summary", "memory", "preference", "digest")
+    by_kind: dict[str, list[dict]] = {}
+    for kind in kinds:
+        rows = conn.execute(
+            "SELECT payload FROM app_sync_records "
+            "WHERE user_id=? AND deleted=0 AND kind=? "
+            "ORDER BY updated_at DESC, rowid DESC LIMIT 50",
+            (user_id, kind),
+        ).fetchall()
+        decoded = []
+        for row in rows:
+            item = _decode_json(row["payload"])
+            if isinstance(item, dict):
+                decoded.append(item)
+        decoded.reverse()  # Newest-first query result back to chronological.
+        by_kind[kind] = decoded
+    if not any(by_kind.values()):
+        return ["暂无增量同步的业务数据。"]
     parts: list[str] = []
     used = 0
 
@@ -592,60 +605,43 @@ def _backup_parts(conn: sqlite3.Connection, user_id: str, budget: int) -> list[s
         parts.append(f"{label}:\n{text}")
         used += len(label) + len(text) + 2
 
-    prefs = archive.get("preferences") or {}
-    if isinstance(prefs, dict):
-        for key, value in prefs.items():
-            decoded = _decode_json(value)
-            add(f"偏好 {key}", _compact(decoded, 8000) if decoded is not None else _decode(value, 2000))
-
-    files = archive.get("files") or {}
-    if isinstance(files, dict):
-        priority = sorted(
-            files.items(),
-            key=lambda item: (
-                0 if "-workout-sync-v1.json" in str(item[0]) else
-                1 if "-coach-history.json" in str(item[0]) else
-                2 if "-health-memory.json" in str(item[0]) else 3,
-                str(item[0]),
-            ),
-        )
-        for path, raw in priority:
-            if used >= budget:
-                break
-            path = str(path)
-            if "-health-memory.json" in path:
-                snapshot = _decode_json(raw)
-                memories = snapshot.get("data") if isinstance(snapshot, dict) else snapshot
-                if not isinstance(memories, list):
-                    continue
-                slim = []
-                for memory in memories[-40:]:
-                    if not isinstance(memory, dict):
-                        continue
-                    slim.append({
-                        key: memory.get(key)
-                        for key in ("id", "topicID", "text", "day", "kind", "sensitive", "sources")
-                        if key in memory
-                    })
-                add(f"AI 记忆 {path}", _compact(slim, 12000))
-                continue
-            if "-coach-history.json" in path:
-                snapshot = _decode_json(raw)
-                lines = snapshot.get("data") if isinstance(snapshot, dict) else snapshot
-                if not isinstance(lines, list):
-                    continue
-                slim = []
-                for line in lines[-40:]:
-                    if isinstance(line, dict):
-                        slim.append({key: line.get(key) for key in ("role", "date", "content") if key in line})
-                add(f"聊天 {path}", _compact(slim, 12000))
-                continue
-            text = _decode(raw)
-            if text is None:
-                continue
-            parsed = _decode_json(raw)
-            add(f"文件 {path}", _compact(parsed, 8000) if parsed is not None else text[:8000])
-    return parts or ["App 快照没有可读内容。"]
+    meals = by_kind["meal"][-40:]
+    if meals:
+        slim = [
+            {key: meal.get(key) for key in ("date", "food", "calories", "occasion") if key in meal}
+            for meal in meals
+        ]
+        add("饮食", _compact(slim, 12000))
+    lines = []
+    for item in by_kind["message"][-40:]:
+        message = item.get("message") if isinstance(item.get("message"), dict) else item
+        if isinstance(message, dict):
+            lines.append({
+                key: message.get(key)
+                for key in ("role", "date", "content")
+                if key in message
+            })
+    if lines:
+        add("聊天", _compact(lines, 12000))
+    for item in by_kind["summary"][-10:]:
+        summary = item.get("summary") if isinstance(item.get("summary"), dict) else item
+        add("摘要", _compact(summary, 4000))
+    memories = by_kind["memory"][-40:]
+    if memories:
+        slim = [
+            {key: memory.get(key) for key in ("id", "topicID", "text", "day", "kind", "sensitive", "sources") if key in memory}
+            for memory in memories
+        ]
+        add("AI 记忆", _compact(slim, 12000))
+    for pref in by_kind["preference"]:
+        key = pref.get("key")
+        if isinstance(key, str):
+            add(f"偏好 {key}", _compact(pref, 2000))
+    for report in by_kind["digest"][-3:]:
+        content = report.get("content")
+        if isinstance(content, str) and content:
+            add(f"历史日报 {report.get('date', '')}", content[:1200])
+    return parts or ["增量同步没有可读的业务数据。"]
 
 
 def _workout_parts(conn: sqlite3.Connection, user_id: str) -> list[str]:
@@ -746,7 +742,7 @@ def collect_context(conn: sqlite3.Connection, settings: Any, user_id: str) -> st
     parts.extend(_workout_parts(conn, user_id))
     parts.extend(_health_parts(settings, user_id))
     remaining = max(4000, MAX_CONTEXT_CHARS - sum(len(part) for part in parts))
-    parts.extend(_backup_parts(conn, user_id, remaining))
+    parts.extend(_sync_parts(conn, user_id, remaining))
     text = "\n\n".join(parts)
     return text[:MAX_CONTEXT_CHARS]
 

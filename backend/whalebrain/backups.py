@@ -173,26 +173,6 @@ def _parse_history_date(value):
     return None
 
 
-def _history_latest_date(blob) -> float | None:
-    """Latest conversation date inside a CacheSnapshot<[ConversationLine]> JSON."""
-    try:
-        snapshot = json.loads(bytes(blob))
-    except (TypeError, ValueError, RecursionError):
-        return None
-    if not isinstance(snapshot, dict):
-        return None
-    lines = snapshot.get("data") or []
-    if not isinstance(lines, list):
-        return None
-    dates = []
-    for line in lines:
-        if isinstance(line, dict):
-            parsed = _parse_history_date(line.get("date"))
-            if parsed is not None:
-                dates.append(parsed)
-    return max(dates) if dates else None
-
-
 def _maybe_gunzip(payload: bytes) -> bytes:
     """Accept gzipped uploads; SHA is defined over the uncompressed plist.
 
@@ -243,11 +223,46 @@ def _maybe_gunzip(payload: bytes) -> bytes:
     return bytes(out)
 
 
+def _snapshot_items(blob) -> tuple[set[str], float | None] | None:
+    """Business ids and latest date inside a CacheSnapshot JSON, or None.
+
+    Returns None when the blob is not a readable snapshot; the caller then
+    cannot judge that file and skips it instead of guessing.
+    """
+    try:
+        snapshot = json.loads(bytes(blob))
+    except (TypeError, ValueError, RecursionError):
+        return None
+    if isinstance(snapshot, dict):
+        items = snapshot.get("data")
+    else:
+        items = snapshot
+    if not isinstance(items, list):
+        return None
+    ids: set[str] = set()
+    dates: list[float] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if isinstance(item.get("id"), str):
+            ids.add(item["id"])
+        parsed = _parse_history_date(item.get("date"))
+        if parsed is not None:
+            dates.append(parsed)
+    return ids, (max(dates) if dates else None)
+
+
 def _check_incremental(conn: sqlite3.Connection, user_id: str, payload: bytes) -> None:
     """Compare against the account's previous backup before storing a new one.
 
-    Size is deliberately not compared: removing photos/cache can shrink a backup.
-    Chat history is compared by its newest conversation date, not by file size.
+    Judged by business id, not by file size or preference keys: for every
+    coach-history / health-memory file present in both backups, every
+    message/memory id in the old file must still be there, and its latest
+    date must not move backwards. A whole session file missing from the new
+    backup is allowed (the user may have deleted the session), and a
+    preference key disappearing is allowed too (a setting was removed).
+    Size is deliberately not compared: removing photos/cache can shrink a
+    backup.
     """
     row = conn.execute(
         "SELECT payload FROM app_backups WHERE user_id=? "
@@ -264,39 +279,51 @@ def _check_incremental(conn: sqlite3.Connection, user_id: str, payload: bytes) -
     if not isinstance(old, dict) or not isinstance(new, dict):
         raise HTTPException(400, "Backup content error: backup cannot be parsed")
 
-    old_prefs = old.get("preferences") or {}
-    new_prefs = new.get("preferences") or {}
-    if isinstance(old_prefs, dict) and isinstance(new_prefs, dict):
-        missing = [key for key in old_prefs if key not in new_prefs]
+    old_files = old.get("files") or {}
+    new_files = new.get("files") or {}
+    if not isinstance(old_files, dict) or not isinstance(new_files, dict):
+        return
+    for path, old_blob in old_files.items():
+        path = str(path)
+        if "-coach-history.json" not in path and "-health-memory.json" not in path:
+            continue
+        if path not in new_files:
+            continue  # Session deleted by the user; not data loss.
+        old_items = _snapshot_items(old_blob)
+        if old_items is None:
+            continue
+        old_ids, old_latest = old_items
+        new_items = _snapshot_items(new_files[path])
+        if new_items is None:
+            raise HTTPException(
+                400, f"Backup content error: unreadable history {path}"
+            )
+        new_ids, new_latest = new_items
+        missing = sorted(old_ids - new_ids)[:5]
         if missing:
             raise HTTPException(
                 400,
-                f"Backup content error: lost preferences {missing[:5]}",
+                f"Backup content error: history lost records {path}: {missing}",
+            )
+        if old_latest is not None and new_latest is not None and new_latest < old_latest:
+            raise HTTPException(
+                400,
+                f"Backup content error: history lost recent content {path}",
+            )
+        if old_latest is not None and new_latest is None:
+            raise HTTPException(
+                400,
+                f"Backup content error: history was cleared {path}",
             )
 
-    old_files = old.get("files") or {}
-    new_files = new.get("files") or {}
-    if isinstance(old_files, dict) and isinstance(new_files, dict):
-        for path, old_blob in old_files.items():
-            if "-coach-history.json" not in str(path) or path not in new_files:
-                continue
-            old_latest = _history_latest_date(old_blob)
-            if old_latest is None:
-                continue
-            new_latest = _history_latest_date(new_files[path])
-            if new_latest is None:
-                raise HTTPException(
-                    400,
-                    f"Backup content error: coach history was cleared {path}",
-                )
-            if new_latest < old_latest:
-                raise HTTPException(
-                    400,
-                    f"Backup content error: coach history lost recent content {path}",
-                )
-
 def _prune_backups(conn: sqlite3.Connection, user_id: str) -> None:
-    """Keep 7 days fully; 7-30 days one newest per ISO week; drop older."""
+    """Keep 7 days fully; 7-30 days one newest per ISO week; drop older.
+
+    The two newest snapshots are never deleted, however old they are: a
+    migration always restores from the latest data, and the 30-day cleanup
+    must not remove the only recent copies. The weekly rule still applies
+    to the rest, seeded with the weeks the newest two already cover.
+    """
     rows = conn.execute(
         "SELECT id, created_at FROM app_backups WHERE user_id=? "
         "ORDER BY created_at DESC, rowid DESC",
@@ -305,7 +332,15 @@ def _prune_backups(conn: sqlite3.Connection, user_id: str) -> None:
     now = datetime.now(timezone.utc)
     keep: set[str] = set()
     weekly: dict[tuple[int, int], str] = {}
-    for row in rows:
+    for row in rows[:2]:
+        keep.add(str(row["id"]))
+        try:
+            created = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        year, week, _ = created.isocalendar()
+        weekly.setdefault((year, week), str(row["id"]))
+    for row in rows[2:]:
         try:
             created = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00"))
         except ValueError:

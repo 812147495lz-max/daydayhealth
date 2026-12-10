@@ -73,7 +73,7 @@ CREATE TABLE schema_meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
-INSERT INTO "schema_meta" VALUES('schema_version','5');
+INSERT INTO "schema_meta" VALUES('schema_version','6');
 CREATE TABLE sync_runs (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at  TEXT NOT NULL,
@@ -96,6 +96,38 @@ CREATE TABLE sync_state (
     last_source_rev INTEGER,
     workouts_seen   INTEGER NOT NULL DEFAULT 0,
     updated_at      TEXT NOT NULL
+);
+CREATE TABLE app_sync_records (
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL,
+    record_id   TEXT NOT NULL,
+    revision    INTEGER NOT NULL,
+    deleted     INTEGER NOT NULL DEFAULT 0,
+    payload     BLOB,
+    device_id   TEXT NOT NULL DEFAULT '',
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (user_id, kind, record_id)
+);
+CREATE INDEX idx_app_sync_records_user_updated
+    ON app_sync_records(user_id, updated_at DESC);
+CREATE TABLE app_sync_changes (
+    seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL,
+    record_id   TEXT NOT NULL,
+    revision    INTEGER NOT NULL,
+    changed_at  TEXT NOT NULL
+);
+CREATE INDEX idx_app_sync_changes_user_seq
+    ON app_sync_changes(user_id, seq);
+CREATE TABLE app_sync_mutations (
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    mutation_id TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    record_id   TEXT NOT NULL,
+    revision    INTEGER NOT NULL,
+    status      TEXT NOT NULL,
+    PRIMARY KEY (user_id, mutation_id)
 );
 CREATE TABLE user_ai_keys (
     user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

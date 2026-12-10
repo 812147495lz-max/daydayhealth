@@ -312,6 +312,52 @@
         }
       }
     },
+    "/api/v1/app-sync/exchange": {
+      "post": {
+        "tags": [
+          "app sync"
+        ],
+        "summary": "Exchange Endpoint",
+        "operationId": "exchange_endpoint_api_v1_app_sync_exchange_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/whalebrain__app_sync__SyncResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/healthkit-archive/identity": {
       "get": {
         "summary": "Identity",
@@ -419,6 +465,91 @@
             "schema": {
               "type": "integer",
               "title": "Total"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/healthkit-archive/{instance}/records": {
+      "get": {
+        "summary": "List Records",
+        "description": "Paginated, structured read of the full archive history.\n\nFor Android import/display: page through every record of the account,\nnot just the recent 30-day health window. Deleted records come back\nas tombstones (deleted true, record null) so an importer can drop\nthem. cursor is the opaque rowid of the last record seen.",
+        "operationId": "list_records_api_v1_healthkit_archive__instance__records_get",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "instance",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Instance"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Type"
             }
           }
         ],
@@ -1218,7 +1349,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SyncResponse"
+                  "$ref": "#/components/schemas/whalebrain__models__SyncResponse"
                 },
                 "example": {
                   "schema_version": 1,
@@ -2055,37 +2186,153 @@
         ],
         "title": "SyncChange"
       },
-      "SyncResponse": {
+      "SyncMutation": {
+        "properties": {
+          "mutation_id": {
+            "type": "string",
+            "title": "Mutation Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "record_id": {
+            "type": "string",
+            "title": "Record Id"
+          },
+          "base_revision": {
+            "type": "integer",
+            "title": "Base Revision",
+            "default": 0
+          },
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted",
+            "default": false
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mutation_id",
+          "kind",
+          "record_id"
+        ],
+        "title": "SyncMutation"
+      },
+      "SyncOutcome": {
+        "properties": {
+          "mutation_id": {
+            "type": "string",
+            "title": "Mutation Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "record": {
+            "$ref": "#/components/schemas/SyncRecord"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mutation_id",
+          "status",
+          "record"
+        ],
+        "title": "SyncOutcome"
+      },
+      "SyncRecord": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "record_id": {
+            "type": "string",
+            "title": "Record Id"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload"
+          },
+          "device_id": {
+            "type": "string",
+            "title": "Device Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "record_id",
+          "revision",
+          "deleted",
+          "payload",
+          "device_id"
+        ],
+        "title": "SyncRecord"
+      },
+      "SyncRequest": {
         "properties": {
           "schema_version": {
             "type": "integer",
-            "title": "Schema Version",
-            "default": 1
+            "title": "Schema Version"
           },
-          "next_cursor": {
+          "device_id": {
             "type": "string",
-            "title": "Next Cursor"
+            "title": "Device Id"
           },
-          "has_more": {
-            "type": "boolean",
-            "title": "Has More"
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
           },
-          "changes": {
+          "mutations": {
             "items": {
-              "$ref": "#/components/schemas/SyncChange"
+              "$ref": "#/components/schemas/SyncMutation"
             },
             "type": "array",
-            "title": "Changes"
+            "title": "Mutations",
+            "default": []
           }
         },
-        "additionalProperties": false,
         "type": "object",
         "required": [
-          "next_cursor",
-          "has_more",
-          "changes"
+          "schema_version",
+          "device_id"
         ],
-        "title": "SyncResponse"
+        "title": "SyncRequest"
       },
       "SyncStatusResponse": {
         "properties": {
@@ -2404,6 +2651,77 @@
           "warmup"
         ],
         "title": "WorkoutSet"
+      },
+      "whalebrain__app_sync__SyncResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "title": "Schema Version",
+            "default": 1
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/SyncOutcome"
+            },
+            "type": "array",
+            "title": "Outcomes"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/SyncRecord"
+            },
+            "type": "array",
+            "title": "Changes"
+          },
+          "next_cursor": {
+            "type": "string",
+            "title": "Next Cursor"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          }
+        },
+        "type": "object",
+        "required": [
+          "outcomes",
+          "changes",
+          "next_cursor",
+          "has_more"
+        ],
+        "title": "SyncResponse"
+      },
+      "whalebrain__models__SyncResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "title": "Schema Version",
+            "default": 1
+          },
+          "next_cursor": {
+            "type": "string",
+            "title": "Next Cursor"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/SyncChange"
+            },
+            "type": "array",
+            "title": "Changes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "next_cursor",
+          "has_more",
+          "changes"
+        ],
+        "title": "SyncResponse"
       }
     },
     "securitySchemes": {

@@ -107,3 +107,58 @@ def test_new_record_shapes_can_be_saved_and_read(client, env):
         {"id": record["id"], "deleted": True},
     ]).status_code == 200
     assert client.get(saved, headers=a).status_code == 404
+
+
+def _upload(client, token, records):
+    url = f"{ROOT}/{instance(client, token)}/batches"
+    assert client.post(url, headers=auth(token), json=records).status_code == 200
+
+
+def test_list_records_paginates_and_filters_by_type(client, env):
+    a = auth(env.token_a)
+    _upload(client, env.token_a, [
+        sample(type="HKQuantityTypeIdentifierStepCount"),
+        sample(type="HKQuantityTypeIdentifierStepCount"),
+        sample(type="HKQuantityTypeIdentifierHeartRate"),
+    ])
+    url = f"{ROOT}/{instance(client, env.token_a)}/records"
+    assert client.get(url).status_code == 401
+    body = client.get(url, headers=a).json()
+    assert len(body["records"]) == 3
+    assert body["has_more"] is False
+    assert all(r["record"]["type"].startswith("HKQuantityTypeIdentifier") for r in body["records"])
+    assert all(r["deleted"] is False for r in body["records"])
+
+    filtered = client.get(url, headers=a, params={"type": "HKQuantityTypeIdentifierHeartRate"}).json()
+    assert len(filtered["records"]) == 1
+    assert filtered["records"][0]["type"] == "HKQuantityTypeIdentifierHeartRate"
+
+    first = client.get(url, headers=a, params={"limit": 2}).json()
+    assert len(first["records"]) == 2
+    assert first["has_more"] is True
+    second = client.get(url, headers=a, params={"limit": 2, "cursor": first["next_cursor"]}).json()
+    assert len(second["records"]) == 1
+    assert second["has_more"] is False
+    assert {r["id"] for r in first["records"]} | {r["id"] for r in second["records"]} == {
+        r["id"] for r in body["records"]
+    }
+
+    # Other account sees nothing; bad params are rejected; stale identity is 412.
+    assert client.get(url, headers=auth(env.token_b)).json()["records"] == []
+    assert client.get(url, headers=a, params={"cursor": "abc"}).status_code == 400
+    assert client.get(url, headers=a, params={"limit": 0}).status_code == 400
+    assert client.get(url, headers=a, params={"limit": 101}).status_code == 400
+    assert client.get(f"{ROOT}/{uuid4()}/records", headers=a).status_code == 412
+
+
+def test_list_records_includes_deleted_tombstones(client, env):
+    a = auth(env.token_a)
+    record = sample()
+    _upload(client, env.token_a, [record])
+    _upload(client, env.token_a, [{**record, "deleted": True}])
+    url = f"{ROOT}/{instance(client, env.token_a)}/records"
+    body = client.get(url, headers=a).json()
+    assert len(body["records"]) == 1
+    assert body["records"][0]["id"] == record["id"]
+    assert body["records"][0]["deleted"] is True
+    assert body["records"][0]["record"] is None

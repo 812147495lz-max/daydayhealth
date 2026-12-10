@@ -386,3 +386,89 @@ def test_concurrent_generate_calls_provider_once(env, monkeypatch):
     assert row["status"] == "ready"
     assert row["attempts"] == 1
     assert "并发只调一次" in row["content"]
+
+
+# --- Digest context from incremental sync (no backup bplist) ---
+
+def _seed_sync_record(env, kind, record_id, payload, deleted=0):
+    import json as _json
+
+    conn = db.connect(env.db_path)
+    try:
+        with db.transaction(conn):
+            conn.execute(
+                "INSERT INTO app_sync_records"
+                "(user_id, kind, record_id, revision, deleted, payload, device_id, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    env.wb_a, kind, record_id, 1, deleted,
+                    _json.dumps(payload, ensure_ascii=False).encode(),
+                    "device-1", db.utc_now_iso(),
+                ),
+            )
+    finally:
+        conn.close()
+
+
+def test_collect_context_uses_sync_records_not_backup(env):
+    conn = db.connect(env.db_path)
+    try:
+        # No app_backups rows at all: context must come from sync records.
+        assert digests.collect_context(conn, env.settings, env.wb_a) is not None
+        context = digests.collect_context(conn, env.settings, env.wb_a)
+        assert "暂无增量同步的业务数据" in context
+    finally:
+        conn.close()
+    _seed_sync_record(env, "meal", "meal-1", {
+        "id": "meal-1", "date": "2026-12-10", "food": "米饭", "calories": 500,
+    })
+    _seed_sync_record(env, "message", "t1:m1", {
+        "topicID": "t1",
+        "message": {"role": "user", "date": "2026-12-10", "content": "今天跑了5公里"},
+    })
+    _seed_sync_record(env, "summary", "t1:s1", {
+        "topicID": "t1",
+        "summary": {"id": "s1", "text": "本周坚持跑步"},
+    })
+    _seed_sync_record(env, "memory", "mem-1", {
+        "id": "mem-1", "text": "喜欢晨跑", "day": "2026-12-09", "kind": "habit",
+    })
+    _seed_sync_record(env, "preference", "goal-weight", {
+        "key": "wbGoalWeight", "number": 70.5,
+    })
+    _seed_sync_record(env, "meal", "meal-2", {
+        "id": "meal-2", "date": "2026-12-10", "food": "面条", "calories": 600,
+    }, deleted=1)
+    conn = db.connect(env.db_path)
+    try:
+        context = digests.collect_context(conn, env.settings, env.wb_a)
+    finally:
+        conn.close()
+    assert "饮食" in context and "米饭" in context
+    assert "面条" not in context  # deleted record is excluded
+    assert "聊天" in context and "今天跑了5公里" in context
+    assert "摘要" in context and "本周坚持跑步" in context
+    assert "AI 记忆" in context and "喜欢晨跑" in context
+    assert "偏好 wbGoalWeight" in context
+
+
+def test_generate_uses_sync_context(env, monkeypatch):
+    _store_key(env)
+    _seed_sync_record(env, "meal", "meal-1", {
+        "id": "meal-1", "date": "2026-12-10", "food": "米饭", "calories": 500,
+    })
+    seen = {}
+
+    def fake_provider(values, key, context):
+        seen["context"] = context
+        return "# 今日日报\n吃了米饭。"
+
+    monkeypatch.setattr(digests, "call_provider", fake_provider)
+    conn = db.connect(env.db_path)
+    try:
+        row = digests.generate_for_user(conn, env.settings, env.wb_a)
+    finally:
+        conn.close()
+    assert row["status"] == "ready"
+    assert "米饭" in seen["context"]
+    assert "App 快照" not in seen["context"]

@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -199,6 +199,47 @@ CREATE TABLE IF NOT EXISTS sync_state (
     updated_at      TEXT NOT NULL
 );
 
+-- Unified business incremental sync (POST /api/v1/app-sync/exchange).
+-- One row per (user, kind, record_id); revision is per-record, server-assigned.
+-- payload is the client's record JSON, stored as raw bytes (base64 on the wire).
+CREATE TABLE IF NOT EXISTS app_sync_records (
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL,
+    record_id   TEXT NOT NULL,
+    revision    INTEGER NOT NULL,
+    deleted     INTEGER NOT NULL DEFAULT 0,
+    payload     BLOB,
+    device_id   TEXT NOT NULL DEFAULT '',
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (user_id, kind, record_id)
+);
+CREATE INDEX IF NOT EXISTS idx_app_sync_records_user_updated
+    ON app_sync_records(user_id, updated_at DESC);
+
+-- Append-only change feed for app-sync records. seq is global; the API
+-- filters by user_id. The client cursor is this seq, as a decimal string.
+CREATE TABLE IF NOT EXISTS app_sync_changes (
+    seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL,
+    record_id   TEXT NOT NULL,
+    revision    INTEGER NOT NULL,
+    changed_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_app_sync_changes_user_seq
+    ON app_sync_changes(user_id, seq);
+
+-- Applied mutation ids, so a retried exchange never applies twice.
+CREATE TABLE IF NOT EXISTS app_sync_mutations (
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    mutation_id TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    record_id   TEXT NOT NULL,
+    revision    INTEGER NOT NULL,
+    status      TEXT NOT NULL,
+    PRIMARY KEY (user_id, mutation_id)
+);
+
 CREATE TABLE IF NOT EXISTS sync_runs (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at  TEXT NOT NULL,
@@ -297,6 +338,7 @@ def init_db(path: str) -> None:
             (str(SCHEMA_VERSION),),
         )
         # Additive migrations for databases created before schema v5.
+        # Schema v6 only adds tables (app_sync_*), covered by SCHEMA above.
         for table, column, ddl in (
             (
                 "digest_settings",

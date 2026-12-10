@@ -170,6 +170,63 @@ def router(require_user):
         return await run_in_threadpool(
             write_piece, archive_path(request), user["id"], instance, digest, total, offset, body)
 
+    @routes.get("/{instance}/records")
+    def list_records(
+        instance: str,
+        request: Request,
+        response: Response,
+        cursor: str | None = None,
+        limit: int = 100,
+        type: str | None = None,
+        user=Depends(require_user),
+    ):
+        """Paginated, structured read of the full archive history.
+
+        For Android import/display: page through every record of the account,
+        not just the recent 30-day health window. Deleted records come back
+        as tombstones (deleted true, record null) so an importer can drop
+        them. cursor is the opaque rowid of the last record seen.
+        """
+        if cursor is not None and (not cursor.isdecimal() or int(cursor) < 0):
+            raise HTTPException(400, "Invalid archive cursor")
+        if limit < 1 or limit > 100:
+            raise HTTPException(400, "Invalid archive limit")
+        after = int(cursor) if cursor is not None else 0
+        response.headers.update(NO_STORE)
+        with database(archive_path(request)) as conn:
+            if archive_identity(conn) != instance:
+                raise HTTPException(412, "Apple Health archive changed")
+            query = (
+                "SELECT rowid, id, type, revision, payload FROM records "
+                "WHERE owner=? AND rowid>?"
+            )
+            params: list = [user["id"], after]
+            if type is not None:
+                query += " AND type=?"
+                params.append(type)
+            query += " ORDER BY rowid ASC LIMIT ?"
+            params.append(limit + 1)
+            rows = conn.execute(query, params).fetchall()
+        page = rows[:limit]
+        records = []
+        for _, record_id, record_type, revision, payload in page:
+            parsed = None
+            if payload is not None:
+                try:
+                    parsed = json.loads(bytes(payload))
+                except (ValueError, RecursionError):
+                    parsed = None
+            records.append({
+                "id": str(record_id),
+                "type": record_type if isinstance(record_type, str) else "",
+                "revision": revision,
+                "deleted": payload is None,
+                "record": parsed,
+            })
+        has_more = len(rows) > limit
+        next_cursor = str(page[-1][0]) if page else str(after)
+        return {"records": records, "next_cursor": next_cursor, "has_more": has_more}
+
     @routes.get("/{instance}/records/{record_id}", response_class=Response)
     def download(instance: str, record_id: UUID, request: Request, user=Depends(require_user)):
         with database(archive_path(request)) as conn:

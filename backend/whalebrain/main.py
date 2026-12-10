@@ -13,7 +13,7 @@ from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from . import ai_config, ai_keys, apple_health_archive, auth, backups, cfaccess, db, digests, health_store, opengym_names, profiles, security, whitelist
+from . import ai_config, ai_keys, app_sync, apple_health_archive, auth, backups, cfaccess, db, digests, health_store, opengym_names, profiles, security, whitelist
 from .config import Settings
 from .models import (
     ChangePasswordRequest,
@@ -175,6 +175,7 @@ def create_app(
         return user
 
     app.include_router(backups.router(require_backup_user, get_conn))
+    app.include_router(app_sync.router(require_backup_user, get_conn))
     app.include_router(apple_health_archive.router(require_backup_user))
     app.include_router(ai_keys.router(require_backup_user, get_conn))
     app.include_router(ai_config.router(require_backup_user, get_conn))

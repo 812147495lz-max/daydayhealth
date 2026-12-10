@@ -29,6 +29,13 @@ def history(*dates):
     return json.dumps({"savedAt": 0, "data": [{"date": date} for date in dates]}).encode()
 
 
+def history_with_ids(*items):
+    return json.dumps({
+        "savedAt": 0,
+        "data": [{"id": item_id, "date": date} for item_id, date in items],
+    }).encode()
+
+
 def put(client, payload, token=TOKEN_A):
     return client.post(PATH, content=payload, headers={
         **auth(token), "Content-Type": "application/octet-stream",
@@ -80,25 +87,33 @@ def test_quota_full_returns_507(client, monkeypatch):
     assert put(client, make_backup(pad=100)).status_code == 507
 
 
-def test_incremental_content_checks_by_date(client):
+def test_incremental_content_checks_by_business_id(client):
     old = make_backup(
         preferences={"a": 1, "b": 2},
-        files={"keep-coach-history.json": history(100, 200)},
+        files={"keep-coach-history.json": history_with_ids(("m1", 100), ("m2", 200), ("m3", 300))},
         pad=500,
     )
     assert put(client, old).status_code == 200
 
-    # missing preference
+    # missing preference is fine: a setting was removed, not data loss
     missing_pref = make_backup(
         preferences={"a": 1},
-        files={"keep-coach-history.json": history(100, 200, 300)},
+        files={"keep-coach-history.json": history_with_ids(("m1", 100), ("m2", 200), ("m3", 300))},
         pad=1000,
     )
-    assert put(client, missing_pref).status_code == 400
+    assert put(client, missing_pref).status_code == 200
+    # middle message silently dropped: latest date still moved forward,
+    # but business id m2 is gone
+    middle_lost = make_backup(
+        preferences={"a": 1, "b": 2},
+        files={"keep-coach-history.json": history_with_ids(("m1", 100), ("m3", 300))},
+        pad=1000,
+    )
+    assert put(client, middle_lost).status_code == 400
     # chat latest date went backwards
     backwards = make_backup(
         preferences={"a": 1, "b": 2},
-        files={"keep-coach-history.json": history(100, 150)},
+        files={"keep-coach-history.json": history_with_ids(("m1", 100), ("m2", 150))},
         pad=1000,
     )
     assert put(client, backwards).status_code == 400
@@ -109,13 +124,38 @@ def test_incremental_content_checks_by_date(client):
         pad=1000,
     )
     assert put(client, cleared).status_code == 400
+    # whole session file deleted by the user is allowed
+    session_deleted = make_backup(
+        preferences={"a": 1, "b": 2},
+        files={},
+        pad=1000,
+    )
+    assert put(client, session_deleted).status_code == 200
     # smaller backup (photos/cache removed) but chat date moved forward is valid
     smaller_newer = make_backup(
         preferences={"a": 1, "b": 2},
-        files={"keep-coach-history.json": history(100, 200, 300)},
+        files={"keep-coach-history.json": history_with_ids(("m1", 100), ("m2", 200), ("m3", 300))},
         pad=0,
     )
     assert put(client, smaller_newer).status_code == 200
+
+
+def test_incremental_content_checks_memory_ids(client):
+    old = make_backup(
+        files={"x-health-memory.json": history_with_ids(("mem1", 100), ("mem2", 200))},
+        pad=500,
+    )
+    assert put(client, old).status_code == 200
+    lost = make_backup(
+        files={"x-health-memory.json": history_with_ids(("mem2", 200))},
+        pad=1000,
+    )
+    assert put(client, lost).status_code == 400
+    kept = make_backup(
+        files={"x-health-memory.json": history_with_ids(("mem1", 100), ("mem2", 200), ("mem3", 300))},
+        pad=1000,
+    )
+    assert put(client, kept).status_code == 200
 
 
 def test_smaller_backup_without_chat_regression_is_accepted(client):
@@ -287,9 +327,38 @@ def test_prune_keeps_newest_per_iso_week_for_7_to_30_days(env):
         left = {row["id"] for row in conn.execute(
             "SELECT id FROM app_backups WHERE user_id=?", (env.wb_a,)
         )}
+        # The two newest are never deleted, even in the same ISO week;
+        # only the oldest in the week is pruned.
         assert digests[2] in left
+        assert digests[1] in left
         assert digests[0] not in left
-        assert digests[1] not in left
+    finally:
+        conn.close()
+
+
+def test_prune_keeps_latest_two_forever(env):
+    conn = db.connect(env.db_path)
+    now = datetime.now(timezone.utc)
+    rows = [
+        ("a" * 64, now - timedelta(days=40)),
+        ("b" * 64, now - timedelta(days=60)),
+        ("c" * 64, now - timedelta(days=90)),
+    ]
+    try:
+        with db.transaction(conn):
+            for digest, created in rows:
+                conn.execute(
+                    "INSERT INTO app_backups(user_id,id,created_at,size,payload) "
+                    "VALUES(?,?,?,?,?)",
+                    (env.wb_a, digest, db.iso_z(created), 1, b"x"),
+                )
+        backups._prune_backups(conn, env.wb_a)
+        left = {row["id"] for row in conn.execute(
+            "SELECT id FROM app_backups WHERE user_id=?", (env.wb_a,)
+        )}
+        assert "a" * 64 in left
+        assert "b" * 64 in left
+        assert "c" * 64 not in left
     finally:
         conn.close()
 
