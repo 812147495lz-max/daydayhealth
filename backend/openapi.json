@@ -450,6 +450,182 @@
         ]
       }
     },
+    "/v1/workouts": {
+      "post": {
+        "tags": [
+          "apple workouts"
+        ],
+        "summary": "Upload",
+        "operationId": "upload_v1_workouts_post",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkoutUploadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkoutUploadResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "apple workouts"
+        ],
+        "summary": "Query",
+        "operationId": "query_v1_workouts_get",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "before_epoch",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Epoch"
+            }
+          },
+          {
+            "name": "before_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkoutItem"
+                  },
+                  "title": "Response Query V1 Workouts Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workouts/delete": {
+      "post": {
+        "tags": [
+          "apple workouts"
+        ],
+        "summary": "Delete",
+        "operationId": "delete_v1_workouts_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkoutDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkoutDeleteResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/healthkit-archive/identity": {
       "get": {
         "summary": "Identity",
@@ -2787,6 +2963,42 @@
         ],
         "title": "Workout"
       },
+      "WorkoutDeleteRequest": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Source"
+          },
+          "external_id": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "External Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source",
+          "external_id"
+        ],
+        "title": "WorkoutDeleteRequest"
+      },
+      "WorkoutDeleteResponse": {
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted"
+        ],
+        "title": "WorkoutDeleteResponse"
+      },
       "WorkoutExercise": {
         "properties": {
           "id": {
@@ -2815,6 +3027,49 @@
           "sets"
         ],
         "title": "WorkoutExercise"
+      },
+      "WorkoutItem": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "external_id": {
+            "type": "string",
+            "title": "External Id"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "started_epoch": {
+            "type": "integer",
+            "title": "Started Epoch"
+          },
+          "ended_epoch": {
+            "type": "integer",
+            "title": "Ended Epoch"
+          },
+          "sets": {
+            "items": {},
+            "type": "array",
+            "title": "Sets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "external_id",
+          "source",
+          "kind",
+          "started_epoch",
+          "ended_epoch"
+        ],
+        "title": "WorkoutItem"
       },
       "WorkoutSet": {
         "properties": {
@@ -2918,6 +3173,66 @@
           "warmup"
         ],
         "title": "WorkoutSet"
+      },
+      "WorkoutUploadRequest": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Source"
+          },
+          "external_id": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "External Id"
+          },
+          "kind": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Kind"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "ended_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Ended At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source",
+          "external_id",
+          "kind",
+          "started_at",
+          "ended_at"
+        ],
+        "title": "WorkoutUploadRequest"
+      },
+      "WorkoutUploadResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "created": {
+            "type": "boolean",
+            "title": "Created"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "created"
+        ],
+        "title": "WorkoutUploadResponse"
       },
       "whalebrain__app_sync__SyncResponse": {
         "properties": {
