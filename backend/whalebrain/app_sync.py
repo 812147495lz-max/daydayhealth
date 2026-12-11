@@ -39,6 +39,7 @@ MAX_KIND_LEN = 64
 MAX_RECORD_ID_LEN = 256
 MAX_MUTATION_ID_LEN = 128
 MAX_DEVICE_ID_LEN = 128
+MAX_VERIFY_IDS_PER_KIND = 5000
 
 
 class SyncMutation(BaseModel):
@@ -78,6 +79,21 @@ class SyncResponse(BaseModel):
     changes: list[SyncRecord]
     next_cursor: str
     has_more: bool
+
+
+class VerifyRequest(BaseModel):
+    device_id: str
+    kinds: dict[str, list[str]] = {}
+
+
+class VerifyRef(BaseModel):
+    kind: str
+    record_id: str
+
+
+class VerifyResponse(BaseModel):
+    server_missing: list[VerifyRef] = []
+    client_missing: list[VerifyRef] = []
 
 
 def _record_dict(row: sqlite3.Row) -> dict:
@@ -266,6 +282,44 @@ def exchange(conn: sqlite3.Connection, user_id: str, body: SyncRequest) -> dict:
     }
 
 
+def verify(conn: sqlite3.Connection, user_id: str, body: VerifyRequest) -> dict:
+    """Compare the client's record ids against the server's, per kind.
+
+    Only kinds the client lists are compared; a kind it omits is not
+    verified. Server presence counts both live and deleted (tombstone)
+    records: a tombstone the client lacks is reported in client_missing
+    so the client pulls the deletion instead of re-uploading the record.
+    server_missing is client-has/server-lacks (client must re-upload);
+    client_missing is server-has/client-lacks (client must re-pull).
+    """
+    if not body.device_id or len(body.device_id) > MAX_DEVICE_ID_LEN:
+        raise HTTPException(400, "Invalid sync device_id")
+    for kind, record_ids in body.kinds.items():
+        if not kind or len(kind) > MAX_KIND_LEN:
+            raise HTTPException(400, "Invalid sync kind")
+        if len(record_ids) > MAX_VERIFY_IDS_PER_KIND:
+            raise HTTPException(400, "Too many record ids for one kind")
+        for record_id in record_ids:
+            if not record_id or len(record_id) > MAX_RECORD_ID_LEN:
+                raise HTTPException(400, "Invalid sync record_id")
+    server_missing: list[dict] = []
+    client_missing: list[dict] = []
+    for kind, record_ids in body.kinds.items():
+        client_ids = set(record_ids)
+        server_ids = {
+            row["record_id"]
+            for row in conn.execute(
+                "SELECT record_id FROM app_sync_records WHERE user_id=? AND kind=?",
+                (user_id, kind),
+            ).fetchall()
+        }
+        for record_id in sorted(client_ids - server_ids):
+            server_missing.append({"kind": kind, "record_id": record_id})
+        for record_id in sorted(server_ids - client_ids):
+            client_missing.append({"kind": kind, "record_id": record_id})
+    return {"server_missing": server_missing, "client_missing": client_missing}
+
+
 def router(require_user, get_conn) -> APIRouter:
     routes = APIRouter(prefix="/api/v1/app-sync", tags=["app sync"])
 
@@ -278,5 +332,15 @@ def router(require_user, get_conn) -> APIRouter:
     ):
         response.headers.update(NO_STORE)
         return exchange(conn, str(user["id"]), body)
+
+    @routes.post("/verify", response_model=VerifyResponse)
+    def verify_endpoint(
+        body: VerifyRequest,
+        response: Response,
+        user: sqlite3.Row = Depends(require_user),
+        conn: sqlite3.Connection = Depends(get_conn),
+    ):
+        response.headers.update(NO_STORE)
+        return verify(conn, str(user["id"]), body)
 
     return routes

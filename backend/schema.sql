@@ -73,7 +73,7 @@ CREATE TABLE schema_meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
-INSERT INTO "schema_meta" VALUES('schema_version','6');
+INSERT INTO "schema_meta" VALUES('schema_version','7');
 CREATE TABLE sync_runs (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at  TEXT NOT NULL,
@@ -129,6 +129,20 @@ CREATE TABLE app_sync_mutations (
     status      TEXT NOT NULL,
     PRIMARY KEY (user_id, mutation_id)
 );
+CREATE TABLE health_sync_samples (
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    external_id TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    value       REAL,
+    unit        TEXT NOT NULL,
+    deleted     INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (user_id, external_id)
+);
+CREATE INDEX idx_health_sync_samples_user_kind
+    ON health_sync_samples(user_id, kind, observed_at);
 CREATE TABLE user_ai_keys (
     user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     scope       TEXT NOT NULL,

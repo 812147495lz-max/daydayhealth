@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -240,6 +240,24 @@ CREATE TABLE IF NOT EXISTS app_sync_mutations (
     PRIMARY KEY (user_id, mutation_id)
 );
 
+-- Health metric batch upload (POST /v1/health/sync/batch).
+-- One row per (user, external_id); re-upload counts as updated,
+-- deleted_ids write tombstones (deleted=1). A later sample revives the row.
+CREATE TABLE IF NOT EXISTS health_sync_samples (
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    external_id TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    value       REAL,
+    unit        TEXT NOT NULL,
+    deleted     INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (user_id, external_id)
+);
+CREATE INDEX IF NOT EXISTS idx_health_sync_samples_user_kind
+    ON health_sync_samples(user_id, kind, observed_at);
+
 CREATE TABLE IF NOT EXISTS sync_runs (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at  TEXT NOT NULL,
@@ -338,7 +356,8 @@ def init_db(path: str) -> None:
             (str(SCHEMA_VERSION),),
         )
         # Additive migrations for databases created before schema v5.
-        # Schema v6 only adds tables (app_sync_*), covered by SCHEMA above.
+        # Schema v6 only adds tables (app_sync_*), schema v7 only adds the
+        # health_sync_samples table; both are covered by SCHEMA above.
         for table, column, ddl in (
             (
                 "digest_settings",

@@ -358,6 +358,98 @@
         ]
       }
     },
+    "/api/v1/app-sync/verify": {
+      "post": {
+        "tags": [
+          "app sync"
+        ],
+        "summary": "Verify Endpoint",
+        "operationId": "verify_endpoint_api_v1_app_sync_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/health/sync/batch": {
+      "post": {
+        "tags": [
+          "health sync"
+        ],
+        "summary": "Sync Batch",
+        "operationId": "sync_batch_v1_health_sync_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HealthSyncBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthSyncReceipt"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/healthkit-archive/identity": {
       "get": {
         "summary": "Identity",
@@ -1863,6 +1955,117 @@
         ],
         "title": "HealthError"
       },
+      "HealthSyncBatchRequest": {
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Batch Id"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Source"
+          },
+          "samples": {
+            "items": {
+              "$ref": "#/components/schemas/HealthSyncSample"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "title": "Samples"
+          },
+          "deleted_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "title": "Deleted Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "batch_id",
+          "source"
+        ],
+        "title": "HealthSyncBatchRequest"
+      },
+      "HealthSyncReceipt": {
+        "properties": {
+          "inserted": {
+            "type": "integer",
+            "title": "Inserted"
+          },
+          "updated": {
+            "type": "integer",
+            "title": "Updated"
+          },
+          "deleted": {
+            "type": "integer",
+            "title": "Deleted"
+          },
+          "received": {
+            "type": "integer",
+            "title": "Received"
+          }
+        },
+        "type": "object",
+        "required": [
+          "inserted",
+          "updated",
+          "deleted",
+          "received"
+        ],
+        "title": "HealthSyncReceipt"
+      },
+      "HealthSyncSample": {
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "External Id"
+          },
+          "kind": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Kind"
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Observed At"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "unit": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Unit"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "external_id",
+          "kind",
+          "observed_at",
+          "unit"
+        ],
+        "title": "HealthSyncSample"
+      },
       "KeyStatus": {
         "properties": {
           "has_key": {
@@ -2440,6 +2643,70 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VerifyRef": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "record_id": {
+            "type": "string",
+            "title": "Record Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "record_id"
+        ],
+        "title": "VerifyRef"
+      },
+      "VerifyRequest": {
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "title": "Device Id"
+          },
+          "kinds": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Kinds",
+            "default": {}
+          }
+        },
+        "type": "object",
+        "required": [
+          "device_id"
+        ],
+        "title": "VerifyRequest"
+      },
+      "VerifyResponse": {
+        "properties": {
+          "server_missing": {
+            "items": {
+              "$ref": "#/components/schemas/VerifyRef"
+            },
+            "type": "array",
+            "title": "Server Missing",
+            "default": []
+          },
+          "client_missing": {
+            "items": {
+              "$ref": "#/components/schemas/VerifyRef"
+            },
+            "type": "array",
+            "title": "Client Missing",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "VerifyResponse"
       },
       "Workout": {
         "properties": {
