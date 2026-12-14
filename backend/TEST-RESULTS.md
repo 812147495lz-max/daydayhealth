@@ -1,37 +1,47 @@
-# 后端完整源码测试结果
+# 后端测试与部署验证
 
-日期：2026-12-09
+日期：2026-12-14
 
 ```text
 PYTHONPATH=/usr/lib/python3/dist-packages python -m pytest -q
-99 passed
+158 passed
 ```
 
-覆盖：
+覆盖新增 workout sync：
 
-- 认证、改密、锁定、CF Access、白名单
-- 训练同步/解析/分页/reconcile
-- 健康批量、HealthKit 归档、分片
-- App 快照：一次性/分片/gzip/日期校验/清理
-- AI Key：加密、账号隔离、版本、幂等、缺失主密钥 503
-- AI Worker：Key 读取/解密检查、损坏 Key
-- 日报：22 个供应商预设、自动配置、无 Key、成功、失败重试、401 终止、调度
+- 上传创建、整数 id、字段落库
+- 重复上传更新同一行
+- 删除软删除、幂等
+- 删除后重新上传复活
+- 查询排序、分页、同 epoch rowid tie-break
+- 账号隔离、未认证、坏请求
 
-线上验收（2026-12-08）：
+线上验证：
 
 ```text
-healthz OK
-schema_version=4
-user_ai_keys=0（测试 Key 已删）
-daily_digests 无 Key 账号为 no_key / “未配置后台 Key”
-GET providers 返回 22 个
-PUT {"provider":"dashscope"} 自动填 base_url + qwen-plus
-mock OpenAI 兼容端到端：generate -> ready -> 落库 -> latest
-API 日志无 500
+GET /healthz                 200
+GET /v1/workouts             200
+GET /api/v1/workouts/sync    200
+GET /api/v1/app-sync/exchange 405（路由存在，GET 不允许）
+GET /v1/health/sync/batch     405（路由存在，GET 不允许）
+GET /api/v1/digest-settings  200
+GET /api/v1/ai-keys/background 200
+
+上传 schema7-smoke-... -> {"id":31,"created":true}
+查询包含该行，sets=[]
+删除 -> {"deleted":true}
+查询不再包含，测试行已物理清理
+schema_version 7
+integrity_check ok
+foreign_key_check []
 ```
 
-未验证：
+迁移：
 
-- 真实 OpenAI/DeepSeek 等供应商 Key 的网络调用
-- App 端 UI 接入/推送
-- 主密钥轮换、备份排除演练
+```text
+schema 4 -> 7 加法迁移
+users 3 / workouts 30 / app_backups 19 保留
+app_sync_records 0 / health_sync_samples 0
+```
+
+未做：未推送 GitHub；未修改 App。
