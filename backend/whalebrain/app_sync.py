@@ -24,16 +24,64 @@ from __future__ import annotations
 
 import base64
 import binascii
+import gzip
 import hashlib
+import io
 import re
 import sqlite3
+import zlib
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.routing import APIRoute
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import db
 
 NO_STORE = {"Cache-Control": "private, no-store"}
+MAX_COMPRESSED = 8 * 1024 * 1024
+MAX_DECOMPRESSED = 32 * 1024 * 1024
+
+
+def decompress_gzip(data: bytes) -> bytes:
+    """Decompress a request body with hard input/output caps (zip-bomb safe)."""
+    if len(data) > MAX_COMPRESSED:
+        raise HTTPException(413, "Compressed body too large")
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+            raw = stream.read(MAX_DECOMPRESSED + 1)
+    except (OSError, EOFError, zlib.error):
+        raise HTTPException(400, "Invalid gzip body") from None
+    if len(raw) > MAX_DECOMPRESSED:
+        raise HTTPException(413, "Body too large")
+    return raw
+
+
+class GzipRequest(Request):
+    """Request whose body is transparently gzip-decoded once."""
+
+    async def body(self) -> bytes:
+        if not hasattr(self, "_decompressed_body"):
+            raw = await super().body()
+            encoding = self.headers.get("Content-Encoding", "identity").strip().lower()
+            if encoding == "gzip":
+                raw = await run_in_threadpool(decompress_gzip, raw)
+            elif encoding not in ("", "identity"):
+                raise HTTPException(415, "Unsupported Content-Encoding")
+            self._decompressed_body = raw
+        return self._decompressed_body
+
+
+class GzipRoute(APIRoute):
+    """Route class that wraps request handlers with GzipRequest."""
+
+    def get_route_handler(self):
+        original = super().get_route_handler()
+
+        async def handler(request: Request):
+            return await original(GzipRequest(request.scope, request.receive))
+
+        return handler
 MAX_MUTATIONS = 100
 MAX_CHANGES = 100
 MAX_PAYLOAD_BYTES = 4 * 1024 * 1024
@@ -418,7 +466,9 @@ def verify(conn: sqlite3.Connection, user_id: str, body: VerifyRequest) -> dict:
 
 
 def router(require_user, get_conn) -> APIRouter:
-    routes = APIRouter(prefix="/api/v1/app-sync", tags=["app sync"])
+    routes = APIRouter(
+        prefix="/api/v1/app-sync", tags=["app sync"], route_class=GzipRoute
+    )
 
     @routes.post("/exchange", response_model=SyncResponse)
     def exchange_endpoint(
