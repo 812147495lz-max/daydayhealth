@@ -24,10 +24,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
+import re
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from . import db
 
@@ -39,7 +41,8 @@ MAX_KIND_LEN = 64
 MAX_RECORD_ID_LEN = 256
 MAX_MUTATION_ID_LEN = 128
 MAX_DEVICE_ID_LEN = 128
-MAX_VERIFY_IDS_PER_KIND = 5000
+MAX_VERIFY_RECORDS = 20000
+HASH_RE = re.compile(r"[0-9a-f]{64}")
 
 
 class SyncMutation(BaseModel):
@@ -81,9 +84,25 @@ class SyncResponse(BaseModel):
     has_more: bool
 
 
+class VerifyRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    record_id: str
+    revision: int
+    deleted: bool = False
+    hash: str = ""
+
+
+class VerifyKind(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    complete: bool = True
+    records: list[VerifyRecord]
+
+
 class VerifyRequest(BaseModel):
     device_id: str
-    kinds: dict[str, list[str]] = {}
+    kinds: dict[str, list[str] | VerifyKind] = Field(default_factory=dict)
 
 
 class VerifyRef(BaseModel):
@@ -91,9 +110,24 @@ class VerifyRef(BaseModel):
     record_id: str
 
 
+class VerifyContentMismatch(BaseModel):
+    kind: str
+    record_id: str
+    server_revision: int
+
+
+class VerifyStateMismatch(BaseModel):
+    kind: str
+    record_id: str
+    server_revision: int
+    server_deleted: bool
+
+
 class VerifyResponse(BaseModel):
-    server_missing: list[VerifyRef] = []
-    client_missing: list[VerifyRef] = []
+    server_missing: list[VerifyRef] = Field(default_factory=list)
+    client_missing: list[VerifyRef] = Field(default_factory=list)
+    content_mismatch: list[VerifyContentMismatch] = Field(default_factory=list)
+    state_mismatch: list[VerifyStateMismatch] = Field(default_factory=list)
 
 
 def _record_dict(row: sqlite3.Row) -> dict:
@@ -282,42 +316,105 @@ def exchange(conn: sqlite3.Connection, user_id: str, body: SyncRequest) -> dict:
     }
 
 
-def verify(conn: sqlite3.Connection, user_id: str, body: VerifyRequest) -> dict:
-    """Compare the client's record ids against the server's, per kind.
+def _verify_entries(body: VerifyRequest) -> list[tuple[str, bool, list[tuple[str, int, bool, str | None]]]]:
+    """Normalise old list format and new complete/records format.
 
-    Only kinds the client lists are compared; a kind it omits is not
-    verified. Server presence counts both live and deleted (tombstone)
-    records: a tombstone the client lacks is reported in client_missing
-    so the client pulls the deletion instead of re-uploading the record.
-    server_missing is client-has/server-lacks (client must re-upload);
-    client_missing is server-has/client-lacks (client must re-pull).
+    Old format entries have no revision/hash and keep the old semantics
+    (complete=True, no state/content checks).
+    """
+    parsed: list[tuple[str, bool, list[tuple[str, int, bool, str | None]]]] = []
+    total = 0
+    for kind, bucket in body.kinds.items():
+        if not kind or len(kind) > MAX_KIND_LEN:
+            raise HTTPException(400, "Invalid sync kind")
+        legacy = isinstance(bucket, list)
+        if legacy:
+            records = []
+            for record_id in bucket:
+                if not record_id or len(record_id) > MAX_RECORD_ID_LEN:
+                    raise HTTPException(400, "Invalid sync record_id")
+                records.append((record_id, 0, False, None))
+            complete = True
+        else:
+            complete = bucket.complete
+            records = []
+            for record in bucket.records:
+                if not record.record_id or len(record.record_id) > MAX_RECORD_ID_LEN:
+                    raise HTTPException(400, "Invalid sync record_id")
+                if isinstance(record.revision, bool) or record.revision < 0:
+                    raise HTTPException(400, "Invalid sync revision")
+                if record.deleted:
+                    if record.hash != "":
+                        raise HTTPException(400, "Deleted record hash must be empty")
+                elif not HASH_RE.fullmatch(record.hash):
+                    raise HTTPException(400, "Invalid record hash")
+                records.append((record.record_id, int(record.revision), bool(record.deleted), record.hash))
+        total += len(records)
+        if total > MAX_VERIFY_RECORDS:
+            raise HTTPException(400, "Too many verify records")
+        parsed.append((kind, complete, records))
+    return parsed
+
+
+def verify(conn: sqlite3.Connection, user_id: str, body: VerifyRequest) -> dict:
+    """Compare client record state/hash against the server, per kind.
+
+    Old ``{kind: [record_id]}`` requests keep the original missing-id
+    semantics. New ``{kind: {complete, records}}`` requests also compare
+    revision/deleted state and, for live records, the SHA-256 of the raw
+    payload bytes. ``complete=false`` is a shard: only listed records are
+    checked and server-only records are not reported as client_missing.
     """
     if not body.device_id or len(body.device_id) > MAX_DEVICE_ID_LEN:
         raise HTTPException(400, "Invalid sync device_id")
-    for kind, record_ids in body.kinds.items():
-        if not kind or len(kind) > MAX_KIND_LEN:
-            raise HTTPException(400, "Invalid sync kind")
-        if len(record_ids) > MAX_VERIFY_IDS_PER_KIND:
-            raise HTTPException(400, "Too many record ids for one kind")
-        for record_id in record_ids:
-            if not record_id or len(record_id) > MAX_RECORD_ID_LEN:
-                raise HTTPException(400, "Invalid sync record_id")
+    parsed = _verify_entries(body)
     server_missing: list[dict] = []
     client_missing: list[dict] = []
-    for kind, record_ids in body.kinds.items():
-        client_ids = set(record_ids)
-        server_ids = {
-            row["record_id"]
+    content_mismatch: list[dict] = []
+    state_mismatch: list[dict] = []
+    for kind, complete, records in parsed:
+        server = {
+            str(row["record_id"]): row
             for row in conn.execute(
-                "SELECT record_id FROM app_sync_records WHERE user_id=? AND kind=?",
+                "SELECT record_id, revision, deleted, payload FROM app_sync_records "
+                "WHERE user_id=? AND kind=?",
                 (user_id, kind),
             ).fetchall()
         }
-        for record_id in sorted(client_ids - server_ids):
-            server_missing.append({"kind": kind, "record_id": record_id})
-        for record_id in sorted(server_ids - client_ids):
-            client_missing.append({"kind": kind, "record_id": record_id})
-    return {"server_missing": server_missing, "client_missing": client_missing}
+        client_ids = {record_id for record_id, _, _, _ in records}
+        for record_id, revision, deleted, digest in records:
+            row = server.get(record_id)
+            if row is None:
+                server_missing.append({"kind": kind, "record_id": record_id})
+                continue
+            if digest is None:  # legacy request: ids only
+                continue
+            server_deleted = bool(row["deleted"])
+            server_revision = int(row["revision"])
+            if revision != server_revision or deleted != server_deleted:
+                state_mismatch.append({
+                    "kind": kind, "record_id": record_id,
+                    "server_revision": server_revision,
+                    "server_deleted": server_deleted,
+                })
+            if not deleted and not server_deleted:
+                live_hash = hashlib.sha256(
+                    bytes(row["payload"]) if row["payload"] is not None else b""
+                ).hexdigest()
+                if digest != live_hash:
+                    content_mismatch.append({
+                        "kind": kind, "record_id": record_id,
+                        "server_revision": server_revision,
+                    })
+        if complete:
+            for record_id in sorted(set(server) - client_ids):
+                client_missing.append({"kind": kind, "record_id": record_id})
+    return {
+        "server_missing": server_missing,
+        "client_missing": client_missing,
+        "content_mismatch": content_mismatch,
+        "state_mismatch": state_mismatch,
+    }
 
 
 def router(require_user, get_conn) -> APIRouter:

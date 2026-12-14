@@ -48,8 +48,8 @@ class HealthSyncSample(BaseModel):
 class HealthSyncBatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    batch_id: str = Field(..., max_length=MAX_BATCH_ID_LEN)
-    source: str = Field(..., max_length=MAX_SOURCE_LEN)
+    batch_id: str = Field(..., min_length=1, max_length=MAX_BATCH_ID_LEN)
+    source: str = Field(..., min_length=1, max_length=MAX_SOURCE_LEN)
     samples: list[HealthSyncSample] = Field(default_factory=list, max_length=MAX_SAMPLES)
     deleted_ids: list[str] = Field(default_factory=list, max_length=MAX_DELETED_IDS)
 
@@ -61,6 +61,21 @@ class HealthSyncReceipt(BaseModel):
     received: int
 
 
+def _observed_key(value: dt.datetime) -> dt.datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=dt.timezone.utc)
+    return value.astimezone(dt.timezone.utc)
+
+
+def _receipt(row: sqlite3.Row) -> dict:
+    return {
+        "inserted": int(row["inserted"]),
+        "updated": int(row["updated"]),
+        "deleted": int(row["deleted"]),
+        "received": int(row["received"]),
+    }
+
+
 def store_batch(
     conn: sqlite3.Connection, user_id: str, body: HealthSyncBatchRequest
 ) -> dict:
@@ -69,27 +84,54 @@ def store_batch(
     updated = 0
     deleted = 0
     with db.transaction(conn):
+        # Batch idempotency comes first: a client retry must return the
+        # original receipt and must not resurrect samples deleted after the
+        # original batch was processed.
+        previous = conn.execute(
+            "SELECT inserted, updated, deleted, received FROM health_sync_batches "
+            "WHERE user_id=? AND batch_id=?",
+            (user_id, body.batch_id),
+        ).fetchone()
+        if previous is not None:
+            return _receipt(previous)
+
         for sample in body.samples:
             existing = conn.execute(
-                "SELECT 1 FROM health_sync_samples WHERE user_id=? AND external_id=?",
+                "SELECT deleted, deleted_at FROM health_sync_samples "
+                "WHERE user_id=? AND external_id=?",
                 (user_id, sample.external_id),
             ).fetchone()
+            observed = _observed_key(sample.observed_at)
+            if existing is not None and int(existing["deleted"]):
+                try:
+                    deleted_at = dt.datetime.fromisoformat(
+                        str(existing["deleted_at"]).replace("Z", "+00:00")
+                    )
+                    if deleted_at.tzinfo is None:
+                        deleted_at = deleted_at.replace(tzinfo=dt.timezone.utc)
+                except (TypeError, ValueError):
+                    deleted_at = None
+                if deleted_at is not None and observed <= deleted_at:
+                    # A new batch carrying a stale pre-deletion sample must
+                    # not resurrect the tombstone.
+                    continue
             conn.execute(
                 "INSERT INTO health_sync_samples"
-                "(user_id, external_id, kind, observed_at, value, unit, deleted, "
-                "created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?) "
+                "(user_id, external_id, kind, observed_at, value, unit, source, "
+                "deleted, deleted_at, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,0,NULL,?,?) "
                 "ON CONFLICT(user_id, external_id) DO UPDATE SET "
                 "kind=excluded.kind, observed_at=excluded.observed_at, "
-                "value=excluded.value, unit=excluded.unit, deleted=0, "
-                "updated_at=excluded.updated_at",
+                "value=excluded.value, unit=excluded.unit, source=excluded.source, "
+                "deleted=0, deleted_at=NULL, updated_at=excluded.updated_at",
                 (
                     user_id,
                     sample.external_id,
                     sample.kind,
-                    sample.observed_at.isoformat(),
+                    observed.isoformat().replace("+00:00", "Z"),
                     sample.value,
                     sample.unit,
-                    0,
+                    body.source,
                     now,
                     now,
                 ),
@@ -103,13 +145,24 @@ def store_batch(
                 raise HTTPException(400, "Invalid deleted health sample id")
             conn.execute(
                 "INSERT INTO health_sync_samples"
-                "(user_id, external_id, kind, observed_at, value, unit, deleted, "
-                "created_at, updated_at) VALUES(?,?, '', ?, NULL, '', 1, ?, ?) "
-                "ON CONFLICT(user_id, external_id) DO UPDATE SET deleted=1, "
+                "(user_id, external_id, kind, observed_at, value, unit, source, "
+                "deleted, deleted_at, created_at, updated_at) "
+                "VALUES(?,?, '', ?, NULL, '', ?, 1, ?, ?, ?) "
+                "ON CONFLICT(user_id, external_id) DO UPDATE SET "
+                "deleted=1, deleted_at=excluded.deleted_at, source=excluded.source, "
                 "updated_at=excluded.updated_at",
-                (user_id, external_id, now, now, now),
+                (user_id, external_id, now, body.source, now, now, now),
             )
             deleted += 1
+        conn.execute(
+            "INSERT INTO health_sync_batches"
+            "(user_id, batch_id, source, received_at, inserted, updated, deleted, received) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (
+                user_id, body.batch_id, body.source, now,
+                inserted, updated, deleted, len(body.samples) + len(body.deleted_ids),
+            ),
+        )
     return {
         "inserted": inserted,
         "updated": updated,

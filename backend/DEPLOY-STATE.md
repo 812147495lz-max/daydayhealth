@@ -1,38 +1,50 @@
-# NAS 后台部署状态（2026-12-14）
+# NAS 后台部署状态（2026-12-14 P1）
 
 ```text
 API       whalebrain-api     Up, healthy
-Worker    whalebrain-worker  Up, 已重建
-schema    7
+Worker    whalebrain-worker  Up（新镜像）
+schema    8
 ```
 
-数据：
+## 本次 P1
+
+- `POST /api/v1/app-sync/verify`：新增 `complete/records`、hash、content_mismatch、state_mismatch；总条目上限 20000；旧格式兼容。
+- 日报健康上下文：按类型取最新（低频指标不漏）、累计量按天求和、瞬时量最新+范围、睡眠求和；并入 `health_sync_samples`，按 external_id 去重。
+- `/v1/health/sync/batch`：`health_sync_batches` 幂等收据、sample `source`/`deleted_at`；旧批次不复活墓碑。
+- 备份：可选 `deleted_topic_ids`；缺失会话不在列表时拦截；老客户端无字段保持原行为。
+- Key 删除：单测验证删除后无记录、日报回 no_key、provider 配置保留；线上未删除当前真实 Key。
+
+## 数据
 
 ```text
-users            3
-workouts         30（openGym；apple_health_workout 0）
-app_backups      19
-user_ai_keys     0
-digest_settings  1
-daily_digests    21（no_key）
-app_sync_records 0
-health_sync_samples 0
+users                3
+workouts             30（openGym）
+app_backups          19
+health_sync_samples  0
+health_sync_batches  0
+user_ai_keys         1（当前已配置，worker readable=1）
+daily_digests        21
 ```
 
-新增训练接口已验证：
+## 烟测
 
 ```text
-POST /v1/workouts          200
-GET  /v1/workouts          200
-POST /v1/workouts/delete   200
-无 token GET               401
+GET  /healthz                       200
+GET  /v1/workouts                   200
+GET  /api/v1/workouts/sync          200
+GET  /api/v1/digest-settings        200
+GET  /api/v1/ai-keys/background     200
+POST /api/v1/app-sync/verify        200（good/bad hash 均按预期）
+POST /v1/health/sync/batch          200（幂等/删除/旧批次不复活）
 ```
 
-保留的备份：
+测试数据已清理（p1_final / p1-health-smoke 等）。
+
+## 备份
 
 ```text
-backups/whalebrain-src-before-3945-20261214-094555.tar.gz
-backups/whalebrain-db-before-3945-20261214-094555.db
+backups/whalebrain-src-before-p1-20261214-110450.tar.gz
+backups/whalebrain-db-before-p1-20261214-110450.db
 ```
 
-本次使用用户提供的 `daydayhealth-backend-deploy-3945f429.zip` 部署；未 push GitHub。
+未推送 GitHub。

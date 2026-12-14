@@ -252,6 +252,31 @@ def _snapshot_items(blob) -> tuple[set[str], float | None] | None:
     return ids, (max(dates) if dates else None)
 
 
+def _session_topic(path: str) -> str | None:
+    """Return the topic id encoded in a coach/health-memory cache path."""
+    name = path.rsplit("/", 1)[-1]
+    for suffix in ("-coach-history.json", "-health-memory.json"):
+        if name.endswith(suffix):
+            return name[: -len(suffix)] or None
+    return None
+
+
+def _deleted_topic_ids(archive: dict) -> set[str] | None:
+    """Read the optional manifest tombstone list.
+
+    None means an old client did not send the field; keep the old permissive
+    behaviour. A present value is authoritative and must be a string list.
+    """
+    value = archive.get("deleted_topic_ids")
+    if value is None and isinstance(archive.get("manifest"), dict):
+        value = archive["manifest"].get("deleted_topic_ids")
+    if value is None:
+        return None
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise HTTPException(400, "Backup content error: invalid deleted_topic_ids")
+    return {item for item in value if item}
+
+
 def _check_incremental(conn: sqlite3.Connection, user_id: str, payload: bytes) -> None:
     """Compare against the account's previous backup before storing a new one.
 
@@ -283,12 +308,28 @@ def _check_incremental(conn: sqlite3.Connection, user_id: str, payload: bytes) -
     new_files = new.get("files") or {}
     if not isinstance(old_files, dict) or not isinstance(new_files, dict):
         return
+    deleted_topics = _deleted_topic_ids(new)
+    new_topics = {
+        topic
+        for item in new_files
+        if (topic := _session_topic(str(item))) is not None
+    }
     for path, old_blob in old_files.items():
         path = str(path)
         if "-coach-history.json" not in path and "-health-memory.json" not in path:
             continue
         if path not in new_files:
-            continue  # Session deleted by the user; not data loss.
+            topic = _session_topic(path)
+            if topic is not None and topic in new_topics:
+                continue  # Same session retained under another cache path.
+            if deleted_topics is None:
+                continue  # Old client: retain permissive behaviour.
+            if topic is not None and topic in deleted_topics:
+                continue  # Explicitly deleted by the user.
+            raise HTTPException(
+                400,
+                f"Backup content error: session disappeared without tombstone {path}",
+            )
         old_items = _snapshot_items(old_blob)
         if old_items is None:
             continue

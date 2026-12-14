@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import plistlib
+import re
 import socket
 import sqlite3
 import urllib.error
@@ -38,6 +39,38 @@ STALE_GENERATING = timedelta(minutes=15)
 MAX_CONTEXT_CHARS = max(4000, int(os.environ.get("AI_DIGEST_MAX_CONTEXT_CHARS", "120000")))
 PROVIDER_TIMEOUT = float(os.environ.get("AI_DIGEST_TIMEOUT_SECONDS", "120"))
 MAX_TOKENS = max(128, int(os.environ.get("AI_DIGEST_MAX_TOKENS", "1200")))
+
+# Explicit health aggregation rules (#28). Unknown types fall back to latest.
+CUMULATIVE_HEALTH = {
+    "StepCount", "DistanceWalkingRunning", "DistanceCycling", "FlightsClimbed",
+    "ActiveEnergyBurned", "BasalEnergyBurned", "AppleExerciseTime",
+    "AppleStandTime", "TimeInDaylight",
+}
+INSTANT_HEALTH = {
+    "BodyMass", "BodyFatPercentage", "BodyMassIndex", "HeartRate",
+    "RestingHeartRate", "WalkingHeartRateAverage", "HeartRateVariabilitySDNN",
+    "OxygenSaturation", "RespiratoryRate", "BloodPressureSystolic",
+    "BloodPressureDiastolic", "BloodGlucose", "BodyTemperature",
+    "AppleSleepingWristTemperature",
+}
+SLEEP_HEALTH = {"SleepAnalysis"}
+HEALTH_ALIASES = {
+    "bodymass": "BodyMass", "bodyfat": "BodyFatPercentage",
+    "bodyfatpercentage": "BodyFatPercentage", "bmi": "BodyMassIndex",
+    "heartrate": "HeartRate", "restingheartrate": "RestingHeartRate",
+    "hrv": "HeartRateVariabilitySDNN",
+    "heartratevariabilitysdnn": "HeartRateVariabilitySDNN",
+    "oxygensaturation": "OxygenSaturation", "bloodoxygen": "OxygenSaturation",
+    "bloodpressuresystolic": "BloodPressureSystolic",
+    "bloodpressurediastolic": "BloodPressureDiastolic",
+    "bloodglucose": "BloodGlucose", "bodytemperature": "BodyTemperature",
+    "stepcount": "StepCount", "steps": "StepCount",
+    "distancewalkingrunning": "DistanceWalkingRunning",
+    "activeenergyburned": "ActiveEnergyBurned",
+    "basalenergyburned": "BasalEnergyBurned",
+    "appleexercisetime": "AppleExerciseTime", "sleepanalysis": "SleepAnalysis",
+    "sleep": "SleepAnalysis",
+}
 
 PROVIDERS: dict[str, dict[str, Any]] = {
     "openai": {
@@ -656,91 +689,223 @@ def _workout_parts(conn: sqlite3.Connection, user_id: str) -> list[str]:
     return [_compact([dict(row) for row in rows], 16000)]
 
 
-def _health_parts(settings: Any, user_id: str) -> list[str]:
-    path = Path(settings.db_path).parent / "healthkit" / "records.sqlite3"
-    if not path.is_file():
-        return ["无健康归档库。"]
+def _canonical_health_type(raw: Any) -> str:
+    text = str(raw or "")
+    for prefix in ("HKQuantityTypeIdentifier", "HKCategoryTypeIdentifier"):
+        if text.startswith(prefix):
+            text = text[len(prefix):]
+    key = re.sub(r"[^a-z0-9]", "", text.lower())
+    return HEALTH_ALIASES.get(key, text or "Unknown")
+
+
+def _archive_time(payload: bytes) -> datetime | None:
+    """Read fields.end (base64 Unix seconds) without decoding the sample bplist."""
+    try:
+        data = json.loads(bytes(payload))
+        raw = (data.get("fields") or {}).get("end")
+        if not isinstance(raw, str):
+            return None
+        return datetime.fromtimestamp(float(base64.b64decode(raw).decode()), timezone.utc)
+    except Exception:
+        return None
+
+
+def _archive_sample(payload: bytes, record_type: str) -> tuple[datetime, float, str, str] | None:
+    """Decode one HealthKit archive record into (time, value, unit, external_id)."""
+    try:
+        data = json.loads(bytes(payload))
+        fields = data.get("fields") or {}
+        sample = plistlib.loads(base64.b64decode(fields["sample"]))
+        objects = sample.get("$objects") or []
+        root = objects[1] if len(objects) > 1 and isinstance(objects[1], dict) else {}
+        started = root.get("StartTS")
+        if not isinstance(started, (int, float)):
+            return None
+        when = datetime(2001, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=float(started))
+        external_id = str(data.get("id") or "")
+        quantity_uid = root.get("Quantity")
+        if quantity_uid is not None:
+            quantity = objects[quantity_uid.data] if hasattr(quantity_uid, "data") else None
+            if isinstance(quantity, dict) and isinstance(quantity.get("ValueKey"), (int, float)):
+                unit_uid = quantity.get("UnitKey")
+                unit_obj = objects[unit_uid.data] if hasattr(unit_uid, "data") else {}
+                unit_key = unit_obj.get("HKUnitStringKey") if isinstance(unit_obj, dict) else None
+                unit = objects[unit_key.data] if hasattr(unit_key, "data") and unit_key.data < len(objects) else ""
+                return when, float(quantity["ValueKey"]), str(unit or ""), external_id
+        # Sleep stages are categories; use their start/end duration.
+        if "SleepAnalysis" in str(record_type):
+            ended = root.get("EndTS")
+            if isinstance(ended, (int, float)):
+                return when, max(0.0, (float(ended) - float(started)) / 3600.0), "h", external_id
+    except Exception:
+        return None
+    return None
+
+
+def _read_archive_health(path: Path, user_id: str) -> tuple[list[dict[str, Any]], dict[str, int]]:
     try:
         conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        conn.row_factory = sqlite3.Row
     except sqlite3.Error:
-        return ["健康归档库不可读。"]
+        return [], {}
     try:
-        rows = conn.execute(
-            "SELECT type, count(*) AS n FROM records "
-            "WHERE owner=? AND payload IS NOT NULL GROUP BY type ORDER BY n DESC",
+        raw_counts = conn.execute(
+            "SELECT type, count(*) FROM records WHERE owner=? AND payload IS NOT NULL "
+            "GROUP BY type",
             (user_id,),
         ).fetchall()
-        if not rows:
-            return ["健康归档无记录。"]
-        counts = [{"type": str(row[0]).replace("HKQuantityTypeIdentifier", ""), "samples": row[1]}
-                  for row in rows]
-        recent = _recent_health(conn, user_id)
-        return [
-            _compact({"counts": counts, "recent_7d": recent}, 14000)
-        ]
+        counts: dict[str, int] = {}
+        for raw_type, count in raw_counts:
+            canonical = _canonical_health_type(raw_type)
+            counts[canonical] = counts.get(canonical, 0) + int(count)
+        samples: list[dict[str, Any]] = []
+        cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+        # One newest row per type: this is what keeps a low-frequency metric
+        # (weight/blood pressure) even when its last value is months old.
+        # A single grouped scan avoids one full table scan per type.
+        latest_rows = conn.execute(
+            "SELECT r.type, r.payload FROM records r "
+            "JOIN (SELECT type, MAX(rowid) AS rid FROM records "
+            "      WHERE owner=? AND payload IS NOT NULL GROUP BY type) latest "
+            "ON r.rowid=latest.rid WHERE r.owner=?",
+            (user_id, user_id),
+        ).fetchall()
+        for row in latest_rows:
+            item = _archive_sample(row["payload"], row["type"])
+            if item is not None:
+                when, value, unit, external_id = item
+                samples.append({
+                    "type": _canonical_health_type(row["type"]), "when": when,
+                    "value": value, "unit": unit, "external_id": external_id,
+                    "source": "archive",
+                })
+        # A bounded global recent window supplies daily sums/ranges. Cheap
+        # fields.end timestamps drop old rows before decoding the sample bplist.
+        rows = conn.execute(
+            "SELECT type, payload FROM records WHERE owner=? AND payload IS NOT NULL "
+            "ORDER BY rowid DESC LIMIT 1500",
+            (user_id,),
+        ).fetchall()
+        for row in rows:
+            light_time = _archive_time(row["payload"])
+            if light_time is not None and light_time < cutoff:
+                continue
+            raw_type = row["type"]
+            item = _archive_sample(row["payload"], raw_type)
+            if item is not None:
+                when, value, unit, external_id = item
+                samples.append({
+                    "type": _canonical_health_type(raw_type), "when": when,
+                    "value": value, "unit": unit, "external_id": external_id,
+                    "source": "archive",
+                })
+        return samples, counts
     except sqlite3.Error:
-        return ["健康归档查询失败。"]
+        return [], {}
     finally:
         conn.close()
 
 
-def _recent_health(conn: sqlite3.Connection, user_id: str) -> list[dict[str, Any]]:
-    """Decode a bounded recent window of quantity samples for the digest prompt."""
-    cutoff = datetime.now(timezone.utc) - timedelta(days=7)
-    values: dict[str, list[tuple[datetime, float, str]]] = {}
+def _db_health_samples(conn: sqlite3.Connection, user_id: str) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT type, payload FROM records WHERE owner=? AND payload IS NOT NULL "
-        "ORDER BY rowid DESC LIMIT 3000",
+        "SELECT external_id, kind, observed_at, value, unit, source "
+        "FROM health_sync_samples WHERE user_id=? AND deleted=0",
         (user_id,),
     ).fetchall()
-    for record_type, payload in rows:
+    out: list[dict[str, Any]] = []
+    for row in rows:
         try:
-            data = json.loads(bytes(payload))
-            fields = data.get("fields") or {}
-            sample = plistlib.loads(base64.b64decode(fields["sample"]))
-            objects = sample.get("$objects") or []
-            root = objects[1] if len(objects) > 1 and isinstance(objects[1], dict) else {}
-            started = root.get("StartTS")
-            if not isinstance(started, (int, float)):
-                continue
-            when = datetime(2001, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=float(started))
-            if when < cutoff:
-                continue
-            quantity_uid = root.get("Quantity")
-            if quantity_uid is None:
-                continue
-            quantity = objects[quantity_uid.data] if hasattr(quantity_uid, "data") else None
-            if not isinstance(quantity, dict) or not isinstance(quantity.get("ValueKey"), (int, float)):
-                continue
-            unit_uid = quantity.get("UnitKey")
-            unit_obj = objects[unit_uid.data] if hasattr(unit_uid, "data") else {}
-            unit_key = unit_obj.get("HKUnitStringKey") if isinstance(unit_obj, dict) else None
-            unit = objects[unit_key.data] if hasattr(unit_key, "data") and unit_key.data < len(objects) else ""
-            key = str(record_type).replace("HKQuantityTypeIdentifier", "")
-            values.setdefault(key, []).append((when, float(quantity["ValueKey"]), str(unit or "")))
-        except Exception:
+            when = datetime.fromisoformat(str(row["observed_at"]).replace("Z", "+00:00"))
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            else:
+                when = when.astimezone(timezone.utc)
+        except (TypeError, ValueError):
             continue
-    summary = []
-    for key, items in sorted(values.items(), key=lambda item: len(item[1]), reverse=True)[:20]:
-        nums = [value for _, value, _ in items]
-        latest_at, latest_value, latest_unit = max(items, key=lambda item: item[0])
-        summary.append({
-            "type": key,
-            "count": len(items),
-            "latest": latest_value,
-            "unit": latest_unit,
-            "latest_at": latest_at.date().isoformat(),
-            "avg": round(sum(nums) / len(nums), 2),
-            "min": min(nums),
-            "max": max(nums),
+        value = row["value"]
+        if not isinstance(value, (int, float)):
+            continue
+        out.append({
+            "type": _canonical_health_type(row["kind"]),
+            "when": when, "value": float(value), "unit": str(row["unit"] or ""),
+            "external_id": str(row["external_id"] or ""),
+            "source": str(row["source"] or "health_sync"),
         })
-    return summary
+    return out
+
+
+def _health_summary(samples: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    seen_external: set[str] = set()
+    for sample in samples:
+        external_id = sample.get("external_id") or ""
+        if external_id and external_id in seen_external:
+            continue
+        if external_id:
+            seen_external.add(external_id)
+        grouped.setdefault(str(sample["type"]), []).append(sample)
+    window_start = datetime.now(timezone.utc) - timedelta(days=7)
+    result: list[dict[str, Any]] = []
+    def priority(item: tuple[str, list[dict[str, Any]]]) -> tuple[int, int]:
+        kind, rows = item
+        # Always keep low-frequency latest values; cumulative types fill the
+        # remaining slots by sample count.
+        return (0 if kind in INSTANT_HEALTH or kind in SLEEP_HEALTH else 1, -len(rows))
+
+    for kind, items in sorted(grouped.items(), key=priority)[:40]:
+        items.sort(key=lambda item: item["when"])
+        latest = items[-1]
+        window = [item for item in items if item["when"] >= window_start]
+        entry: dict[str, Any] = {
+            "type": kind,
+            "samples": len(items),
+            "latest": latest["value"],
+            "latest_unit": latest["unit"],
+            "latest_at": latest["when"].date().isoformat(),
+            "mode": "latest",
+        }
+        if kind in CUMULATIVE_HEALTH or kind in SLEEP_HEALTH:
+            entry["mode"] = "daily_sum" if kind in CUMULATIVE_HEALTH else "sleep_sum"
+            daily: dict[str, float] = {}
+            for item in window:
+                day = item["when"].date().isoformat()
+                daily[day] = daily.get(day, 0.0) + float(item["value"])
+            entry["daily"] = [
+                {"date": day, "sum": round(total, 3)}
+                for day, total in sorted(daily.items())[-7:]
+            ]
+        elif kind in INSTANT_HEALTH:
+            entry["mode"] = "latest_range"
+            if window:
+                values = [float(item["value"]) for item in window]
+                entry["range"] = {
+                    "min": min(values), "max": max(values),
+                    "avg": round(sum(values) / len(values), 3),
+                    "count": len(values),
+                }
+        result.append(entry)
+    return result
+
+
+def _health_parts(settings: Any, user_id: str, conn: sqlite3.Connection) -> list[str]:
+    path = Path(settings.db_path).parent / "healthkit" / "records.sqlite3"
+    archive_samples, counts = _read_archive_health(path, user_id) if path.is_file() else ([], {})
+    db_samples = _db_health_samples(conn, user_id)
+    samples = archive_samples + db_samples
+    if not samples and not counts:
+        return ["无健康数据。"]
+    summary = _health_summary(samples)
+    return [_compact({
+        "archive_counts": counts,
+        "health_sync_samples": sum(1 for item in db_samples if item.get("source") != "archive"),
+        "summary": summary,
+    }, 16000)]
 
 
 def collect_context(conn: sqlite3.Connection, settings: Any, user_id: str) -> str:
     parts: list[str] = []
     parts.extend(_workout_parts(conn, user_id))
-    parts.extend(_health_parts(settings, user_id))
+    parts.extend(_health_parts(settings, user_id, conn))
     remaining = max(4000, MAX_CONTEXT_CHARS - sum(len(part) for part in parts))
     parts.extend(_sync_parts(conn, user_id, remaining))
     text = "\n\n".join(parts)

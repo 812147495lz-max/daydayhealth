@@ -1,47 +1,36 @@
-# 后端测试与部署验证
+# P1 后端测试结果
 
 日期：2026-12-14
 
 ```text
 PYTHONPATH=/usr/lib/python3/dist-packages python -m pytest -q
-158 passed
+168 passed
 ```
 
-覆盖新增 workout sync：
+新增/更新测试：
 
-- 上传创建、整数 id、字段落库
-- 重复上传更新同一行
-- 删除软删除、幂等
-- 删除后重新上传复活
-- 查询排序、分页、同 epoch rowid tie-break
-- 账号隔离、未认证、坏请求
+- verify 新格式 content_mismatch / state_mismatch / complete=false / 20000 上限 / hash 校验
+- health batch 幂等、source、删除时间、旧批次不复活、新样本更新可复活
+- 日报：低频体重窗口外仍保留、步数按天求和、health_sync_samples 进入上下文、归档路径解码
+- backup：deleted_topic_ids 放行/拦截/老格式兼容
+- Key 删除后 user_ai_keys=0、日报 no_key、provider 设置保留
 
-线上验证：
+线上烟测：
 
 ```text
-GET /healthz                 200
-GET /v1/workouts             200
-GET /api/v1/workouts/sync    200
-GET /api/v1/app-sync/exchange 405（路由存在，GET 不允许）
-GET /v1/health/sync/batch     405（路由存在，GET 不允许）
-GET /api/v1/digest-settings  200
-GET /api/v1/ai-keys/background 200
-
-上传 schema7-smoke-... -> {"id":31,"created":true}
-查询包含该行，sets=[]
-删除 -> {"deleted":true}
-查询不再包含，测试行已物理清理
-schema_version 7
-integrity_check ok
-foreign_key_check []
+GET  /healthz                    200
+GET  /v1/workouts                200
+GET  /api/v1/workouts/sync       200
+GET  /api/v1/digest-settings     200
+GET  /api/v1/ai-keys/background  200
+POST /api/v1/app-sync/verify     200（good/bad hash 按预期）
+POST /v1/health/sync/batch       200（幂等/删除/旧批次不复活）
 ```
 
-迁移：
+测试数据已清理。
 
-```text
-schema 4 -> 7 加法迁移
-users 3 / workouts 30 / app_backups 19 保留
-app_sync_records 0 / health_sync_samples 0
-```
+未做：
 
-未做：未推送 GitHub；未修改 App。
+- 未推送 GitHub
+- 未删除线上当前真实 AI Key
+- 未对真实备份做删除会话烟测（单测覆盖）

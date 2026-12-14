@@ -1,8 +1,23 @@
 # WhaleBrain
 
-WhaleBrain is the authenticated workout-sync backend for the iPhone app.  It
-reads openGym's user state files **read-only**, imports workouts into SQLite,
-and serves them through the frozen v1 sync protocol.
+WhaleBrain is the authenticated backend for the DayDayHealth iPhone app
+(schema v7).  It reads openGym's user state files **read-only** and imports
+workouts into SQLite, and additionally provides:
+
+- Apple Health workout upload/query (`POST/GET /v1/workouts`,
+  `POST /v1/workouts/delete`) alongside the openGym sync protocol
+  (`GET /api/v1/workouts/sync`).
+- Account incremental sync for meals, chat topics/messages, long-term memory
+  text and digests (`POST /api/v1/app-sync/exchange`, integrity check via
+  `POST /api/v1/app-sync/verify`); settings are not synced.
+- Apple Health history archive (anchored upload, paged read) and lightweight
+  health-metric batches (`POST /v1/health/sync/batch`).
+- App backups: chunked upload, weekly snapshot retention that always keeps
+  the latest two.
+- Background AI digest: the app uploads its API key once (stored encrypted,
+  AES-256-GCM); the worker generates a daily digest from synced records,
+  trainings and the health archive.  Chat itself never goes through this
+  backend — the phone calls the provider directly.
 
 This repository was created for the task because the NAS had a running openGym
 deployment (`sport` project) but **no pre-existing WhaleBrain code, database or
@@ -142,7 +157,22 @@ CF-Access-Client-Secret: ...
 ```
 
 Full contract: [docs/contracts/workout-sync-v1.md](docs/contracts/workout-sync-v1.md)
-OpenAPI: [docs/contracts/openapi.json](docs/contracts/openapi.json)
+OpenAPI: [openapi.json](openapi.json) (generated from the app; also served at
+`/openapi.json` behind Access)
+
+Main endpoint groups (all Bearer-authenticated unless noted):
+
+```http
+POST /api/v1/app-sync/exchange        # incremental sync (meals/chat/memory/digest)
+POST /api/v1/app-sync/verify          # record-id integrity check
+POST /v1/health/sync/batch            # health metric samples + deletions
+POST /v1/workouts                     # Apple Health workout upsert
+POST /v1/workouts/delete              # Apple Health workout delete
+GET  /v1/workouts                     # workout list (cursor pagination)
+PUT  /api/v1/ai-keys/background/config # atomic key + provider config upload
+GET  /api/v1/daily-digests/latest           # latest backend digest
+POST /api/v1/app-backups              # backup upload (chunked for large)
+```
 
 Addresses:
 

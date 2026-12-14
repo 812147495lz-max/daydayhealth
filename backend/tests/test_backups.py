@@ -10,7 +10,7 @@ from whalebrain import backups, db
 PATH = "/api/v1/app-backups"
 
 
-def make_backup(preferences=None, files=None, pad=0):
+def make_backup(preferences=None, files=None, pad=0, deleted_topic_ids=None):
     files = dict(files or {})
     if pad:
         files["pad.bin"] = b"x" * pad
@@ -22,6 +22,8 @@ def make_backup(preferences=None, files=None, pad=0):
         "healthQueue": b"",
         "legacyHealthState": {},
     }
+    if deleted_topic_ids is not None:
+        data["deleted_topic_ids"] = deleted_topic_ids
     return plistlib.dumps(data, fmt=plistlib.FMT_BINARY)
 
 
@@ -399,3 +401,30 @@ def test_gunzip_truncated_and_trailing_data_are_400():
         backups._maybe_gunzip(good + b"trailing-garbage")
     # Non-gzip payloads pass through untouched.
     assert backups._maybe_gunzip(b"plain-bytes") == b"plain-bytes"
+
+
+def test_deleted_topic_ids_allow_explicit_session_deletion(client):
+    files = {
+        "topic-a-coach-history.json": history_with_ids(("m1", 100)),
+        "topic-b-health-memory.json": history_with_ids(("mem1", 100)),
+    }
+    assert put(client, make_backup(files=files, pad=1)).status_code == 200
+
+    # No tombstone list: old-client behaviour stays permissive.
+    assert put(client, make_backup(files={}, pad=2)).status_code == 200
+
+    # Establish a fresh two-session baseline (different hash from pad=1).
+    assert put(client, make_backup(files=files, pad=3)).status_code == 200
+    assert put(client, make_backup(files={}, deleted_topic_ids=[])).status_code == 400
+
+    # Both explicitly deleted sessions are allowed.
+    allowed = make_backup(files={}, deleted_topic_ids=["topic-a", "topic-b"])
+    assert put(client, allowed).status_code == 200
+
+    # A session that remains but is not listed is still checked normally.
+    assert put(client, make_backup(files=files, pad=4)).status_code == 200
+    kept_a = make_backup(
+        files={"topic-b-health-memory.json": history_with_ids(("mem1", 100))},
+        deleted_topic_ids=["topic-b"],
+    )
+    assert put(client, kept_a).status_code == 400

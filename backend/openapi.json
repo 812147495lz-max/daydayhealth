@@ -2136,11 +2136,13 @@
           "batch_id": {
             "type": "string",
             "maxLength": 128,
+            "minLength": 1,
             "title": "Batch Id"
           },
           "source": {
             "type": "string",
             "maxLength": 100,
+            "minLength": 1,
             "title": "Source"
           },
           "samples": {
@@ -2820,6 +2822,80 @@
         ],
         "title": "ValidationError"
       },
+      "VerifyContentMismatch": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "record_id": {
+            "type": "string",
+            "title": "Record Id"
+          },
+          "server_revision": {
+            "type": "integer",
+            "title": "Server Revision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "record_id",
+          "server_revision"
+        ],
+        "title": "VerifyContentMismatch"
+      },
+      "VerifyKind": {
+        "properties": {
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "default": true
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/VerifyRecord"
+            },
+            "type": "array",
+            "title": "Records"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "records"
+        ],
+        "title": "VerifyKind"
+      },
+      "VerifyRecord": {
+        "properties": {
+          "record_id": {
+            "type": "string",
+            "title": "Record Id"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted",
+            "default": false
+          },
+          "hash": {
+            "type": "string",
+            "title": "Hash",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "record_id",
+          "revision"
+        ],
+        "title": "VerifyRecord"
+      },
       "VerifyRef": {
         "properties": {
           "kind": {
@@ -2846,14 +2922,20 @@
           },
           "kinds": {
             "additionalProperties": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/components/schemas/VerifyKind"
+                }
+              ]
             },
             "type": "object",
-            "title": "Kinds",
-            "default": {}
+            "title": "Kinds"
           }
         },
         "type": "object",
@@ -2869,20 +2951,60 @@
               "$ref": "#/components/schemas/VerifyRef"
             },
             "type": "array",
-            "title": "Server Missing",
-            "default": []
+            "title": "Server Missing"
           },
           "client_missing": {
             "items": {
               "$ref": "#/components/schemas/VerifyRef"
             },
             "type": "array",
-            "title": "Client Missing",
-            "default": []
+            "title": "Client Missing"
+          },
+          "content_mismatch": {
+            "items": {
+              "$ref": "#/components/schemas/VerifyContentMismatch"
+            },
+            "type": "array",
+            "title": "Content Mismatch"
+          },
+          "state_mismatch": {
+            "items": {
+              "$ref": "#/components/schemas/VerifyStateMismatch"
+            },
+            "type": "array",
+            "title": "State Mismatch"
           }
         },
         "type": "object",
         "title": "VerifyResponse"
+      },
+      "VerifyStateMismatch": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "record_id": {
+            "type": "string",
+            "title": "Record Id"
+          },
+          "server_revision": {
+            "type": "integer",
+            "title": "Server Revision"
+          },
+          "server_deleted": {
+            "type": "boolean",
+            "title": "Server Deleted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "record_id",
+          "server_revision",
+          "server_deleted"
+        ],
+        "title": "VerifyStateMismatch"
       },
       "Workout": {
         "properties": {

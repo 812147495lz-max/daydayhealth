@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import itertools
+
 from whalebrain import db
 
 from .conftest import TOKEN_A, TOKEN_B, auth
@@ -19,9 +21,12 @@ def sample(external_id, **overrides):
     return data
 
 
-def post(client, token, samples=None, deleted_ids=None, **overrides):
+_batch_seq = itertools.count(1)
+
+
+def post(client, token, samples=None, deleted_ids=None, batch_id=None, **overrides):
     body = {
-        "batch_id": "batch-1",
+        "batch_id": batch_id or f"batch-{next(_batch_seq)}",
         "source": "apple_health",
         "samples": samples if samples is not None else [],
         "deleted_ids": deleted_ids if deleted_ids is not None else [],
@@ -32,7 +37,7 @@ def post(client, token, samples=None, deleted_ids=None, **overrides):
 
 def rows(env, user_id):
     return db.connect(env.db_path).execute(
-        "SELECT external_id, kind, observed_at, value, unit, deleted "
+        "SELECT external_id, kind, observed_at, value, unit, source, deleted, deleted_at "
         "FROM health_sync_samples WHERE user_id=? ORDER BY external_id",
         (user_id,),
     ).fetchall()
@@ -79,8 +84,10 @@ def test_delete_marks_tombstone_and_reupload_revives(client, env):
     assert stored["uuid-2"]["deleted"] == 0
     # Deleting an already-deleted id is idempotent.
     assert post(client, TOKEN_A, deleted_ids=["uuid-1"]).json()["deleted"] == 1
-    # A later sample with the same external_id revives the row.
-    revived = post(client, TOKEN_A, [sample("uuid-1", value=62.8)])
+    # A later sample with the same external_id revives the row only when its
+    # observation time is after the tombstone.
+    revived = post(client, TOKEN_A, [sample("uuid-1", value=62.8,
+                                           observed_at="2030-01-01T00:00:00Z")])
     assert revived.json() == {"inserted": 0, "updated": 1, "deleted": 0, "received": 1}
     assert rows(env, env.wb_a)[0]["deleted"] == 0
 
@@ -117,3 +124,40 @@ def test_rejects_bad_requests(client):
     too_many = [sample(f"uuid-{i}") for i in range(1001)]
     assert post(client, TOKEN_A, samples=too_many).status_code == 422
     assert post(client, TOKEN_A, deleted_ids=["x"] * 1001).status_code == 422
+
+
+def test_same_batch_id_is_idempotent_and_source_is_stored(client, env):
+    first = post(client, TOKEN_A, [sample("uuid-1")], batch_id="same-batch")
+    assert first.status_code == 200
+    first_body = first.json()
+    stored_before = rows(env, env.wb_a)
+    again = post(client, TOKEN_A, [sample("uuid-1", value=99.0)], batch_id="same-batch")
+    assert again.status_code == 200
+    assert again.json() == first_body
+    assert rows(env, env.wb_a) == stored_before
+    assert stored_before[0]["source"] == "apple_health"
+
+
+def test_old_batch_cannot_resurrect_tombstone_and_newer_sample_can(client, env):
+    post(client, TOKEN_A, [sample("uuid-1")], batch_id="old-batch")
+    post(client, TOKEN_A, deleted_ids=["uuid-1"], batch_id="delete-batch")
+    # Replaying the old batch returns its receipt and does not process again.
+    replay = post(client, TOKEN_A, [sample("uuid-1")], batch_id="old-batch")
+    assert replay.status_code == 200
+    assert replay.json() == {"inserted": 1, "updated": 0, "deleted": 0, "received": 1}
+    assert rows(env, env.wb_a)[0]["deleted"] == 1
+
+    # A new batch with a pre-deletion observation time is refused.
+    stale = post(client, TOKEN_A, [sample("uuid-1", value=50.0)],
+                 batch_id="stale-batch")
+    assert stale.status_code == 200
+    assert rows(env, env.wb_a)[0]["deleted"] == 1
+
+    # A newer observation time revives it.
+    newer = post(client, TOKEN_A, [sample("uuid-1", value=63.0,
+                                          observed_at="2030-01-01T00:00:00Z")],
+                 batch_id="newer-batch")
+    assert newer.status_code == 200
+    row = rows(env, env.wb_a)[0]
+    assert row["deleted"] == 0
+    assert row["value"] == 63.0

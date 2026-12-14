@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -250,13 +250,28 @@ CREATE TABLE IF NOT EXISTS health_sync_samples (
     observed_at TEXT NOT NULL,
     value       REAL,
     unit        TEXT NOT NULL,
+    source      TEXT NOT NULL DEFAULT '',
     deleted     INTEGER NOT NULL DEFAULT 0,
+    deleted_at  TEXT,
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL,
     PRIMARY KEY (user_id, external_id)
 );
 CREATE INDEX IF NOT EXISTS idx_health_sync_samples_user_kind
     ON health_sync_samples(user_id, kind, observed_at);
+
+-- Idempotency receipts for POST /v1/health/sync/batch.
+CREATE TABLE IF NOT EXISTS health_sync_batches (
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    batch_id    TEXT NOT NULL,
+    source      TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    inserted    INTEGER NOT NULL,
+    updated     INTEGER NOT NULL,
+    deleted     INTEGER NOT NULL,
+    received    INTEGER NOT NULL,
+    PRIMARY KEY (user_id, batch_id)
+);
 
 CREATE TABLE IF NOT EXISTS sync_runs (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -374,6 +389,16 @@ def init_db(path: str) -> None:
                 "daily_digests",
                 "claimed_at",
                 "ALTER TABLE daily_digests ADD COLUMN claimed_at TEXT",
+            ),
+            (
+                "health_sync_samples",
+                "source",
+                "ALTER TABLE health_sync_samples ADD COLUMN source TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "health_sync_samples",
+                "deleted_at",
+                "ALTER TABLE health_sync_samples ADD COLUMN deleted_at TEXT",
             ),
         ):
             columns = {

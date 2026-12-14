@@ -1,6 +1,6 @@
 import hashlib
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -472,3 +472,129 @@ def test_generate_uses_sync_context(env, monkeypatch):
     assert row["status"] == "ready"
     assert "米饭" in seen["context"]
     assert "App 快照" not in seen["context"]
+
+
+def test_delete_key_revokes_generation_but_keeps_provider_settings(client, env):
+    from whalebrain import ai_worker
+
+    _store_key(env)
+    _settings(client, provider="deepseek", model="deepseek-chat")
+    conn = db.connect(env.db_path)
+    try:
+        assert ai_worker.check_keys(conn)["readable"] == 1
+    finally:
+        conn.close()
+
+    response = client.delete("/api/v1/ai-keys/background", headers=auth(TOKEN_A))
+    assert response.status_code == 204
+
+    conn = db.connect(env.db_path)
+    try:
+        assert conn.execute(
+            "SELECT count(*) FROM user_ai_keys WHERE user_id=?", (env.wb_a,)
+        ).fetchone()[0] == 0
+        assert ai_worker.check_keys(conn)["configured"] == 0
+    finally:
+        conn.close()
+
+    settings = client.get(SETTINGS, headers=auth(TOKEN_A)).json()
+    assert settings["provider"] == "deepseek"
+    assert settings["model"] == "deepseek-chat"
+
+    generated = client.post(GENERATE, headers=auth(TOKEN_A))
+    assert generated.status_code == 200
+    assert generated.json()["status"] == "no_key"
+    assert generated.json()["content"] == "未配置后台 Key"
+
+
+def test_health_summary_keeps_old_low_frequency_and_daily_sums():
+    now = datetime.now(timezone.utc)
+    old = now - timedelta(days=30)
+    samples = [
+        {"type": "BodyMass", "when": old, "value": 70.5, "unit": "kg",
+         "external_id": "weight-old", "source": "archive"},
+        {"type": "StepCount", "when": now - timedelta(hours=2), "value": 1000,
+         "unit": "count", "external_id": "step-1", "source": "archive"},
+        {"type": "StepCount", "when": now - timedelta(hours=1), "value": 2500,
+         "unit": "count", "external_id": "step-2", "source": "archive"},
+    ]
+    summary = {item["type"]: item for item in digests._health_summary(samples)}
+    assert summary["BodyMass"]["latest"] == 70.5
+    assert summary["BodyMass"]["latest_at"] == old.date().isoformat()
+    assert "range" not in summary["BodyMass"]
+    assert summary["StepCount"]["mode"] == "daily_sum"
+    assert summary["StepCount"]["daily"][-1]["sum"] == 3500
+
+
+def test_health_sync_samples_are_in_digest_context(client, env):
+    from whalebrain import db
+
+    conn = db.connect(env.db_path)
+    try:
+        conn.execute(
+            "INSERT INTO health_sync_samples(user_id, external_id, kind, observed_at, "
+            "value, unit, source, deleted, deleted_at, created_at, updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (env.wb_a, "sync-weight-1", "body_mass", "2026-12-10T06:30:00Z",
+             64.2, "kg", "apple_health", 0, None, "2026-12-10T06:30:00Z",
+             "2026-12-10T06:30:00Z"),
+        )
+        conn.commit()
+        context = digests._health_parts(env.settings, env.wb_a, conn)
+    finally:
+        conn.close()
+    import json as _json
+    payload = _json.loads(context[0])
+    body = {item["type"]: item for item in payload["summary"]}["BodyMass"]
+    assert body["latest"] == 64.2
+    assert payload["health_sync_samples"] == 1
+
+
+def _archive_payload(external_id, start_ts, value, unit):
+    import base64, json as _json, plistlib
+    sample = {
+        "$version": 100000,
+        "$archiver": "NSKeyedArchiver",
+        "$top": {"root": plistlib.UID(1)},
+        "$objects": [
+            "$null",
+            {"StartTS": start_ts, "EndTS": start_ts, "Quantity": plistlib.UID(2)},
+            {"ValueKey": value, "UnitKey": plistlib.UID(3)},
+            {"HKUnitStringKey": plistlib.UID(4)},
+            unit,
+        ],
+    }
+    return _json.dumps({
+        "id": external_id,
+        "fields": {"sample": base64.b64encode(plistlib.dumps(sample, fmt=plistlib.FMT_BINARY)).decode()},
+    }).encode()
+
+
+def test_health_archive_low_frequency_latest_outside_window(client, env):
+    import sqlite3
+    archive_dir = __import__("pathlib").Path(env.settings.db_path).parent / "healthkit"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(archive_dir / "records.sqlite3")
+    try:
+        conn.execute(
+            "CREATE TABLE records(owner TEXT, id TEXT, type TEXT, revision REAL, payload BLOB)"
+        )
+        # 2025-06-01, far outside the 7-day window.
+        old_ts = 771000000.0
+        conn.execute(
+            "INSERT INTO records(owner,id,type,revision,payload) VALUES(?,?,?,?,?)",
+            (env.wb_a, "old-weight", "HKQuantityTypeIdentifierBodyMass", 1,
+             _archive_payload("old-weight", old_ts, 69.8, "kg")),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    conn = db.connect(env.db_path)
+    try:
+        context = digests._health_parts(env.settings, env.wb_a, conn)
+    finally:
+        conn.close()
+    payload = __import__("json").loads(context[0])
+    body = {item["type"]: item for item in payload["summary"]}["BodyMass"]
+    assert body["latest"] == 69.8
+    assert body["latest_at"] == "2025-06-07"
