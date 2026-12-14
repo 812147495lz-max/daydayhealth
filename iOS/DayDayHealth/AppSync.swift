@@ -52,6 +52,21 @@ private struct AppSyncResponse: Decodable {
   let has_more: Bool
 }
 
+private struct AppSyncVerifyRequest: Encodable {
+  let device_id: String
+  let kinds: [String: [String]]
+}
+
+private struct AppSyncVerifyEntry: Decodable {
+  let kind: String
+  let record_id: String
+}
+
+private struct AppSyncVerifyResponse: Decodable {
+  let server_missing: [AppSyncVerifyEntry]
+  let client_missing: [AppSyncVerifyEntry]
+}
+
 private struct AppSyncConflict: Codable {
   let local: AppSyncMutation
   let remote: AppSyncRecord
@@ -190,7 +205,10 @@ final class AppSync: ObservableObject {
     for topic in index.topics {
       result["topic|" + topic.id] = try encode(topic)
       for message in ConversationLine.localHistory(in: ChatTopicStore.cacheKey(for: topic, identity: activeIdentity)) {
-        result["message|" + topic.id + ":" + message.id] = try encode(AppSyncMessage(topicID: topic.id, message: message))
+        // 同步不带图片：照片只留在本机和完整备份里，和瘦身备份一个做法。
+        var shared = message
+        shared.photos = nil
+        result["message|" + topic.id + ":" + message.id] = try encode(AppSyncMessage(topicID: topic.id, message: shared))
       }
     }
     for memory in HealthMemoryStore.load(identity: activeIdentity) {
@@ -236,12 +254,23 @@ final class AppSync: ObservableObject {
     var meals: [MealEntry] = []
     var topics: [ChatTopicEntry] = []
     var messages: [String: [ConversationLine]] = [:]
-    var memories: [HealthMemory] = HealthMemoryStore.load(identity: activeIdentity)
+    var memoriesByID: [String: HealthMemory] = [:]
+    for m in HealthMemoryStore.load(identity: activeIdentity) { memoriesByID[m.id] = m }
     var reports: [DailyDigestReport] = []
     let digestKey = "wbDailyDigestReports." + LocalCache.namespace(activeIdentity)
     let priorReports = defaults.data(forKey: digestKey)
       .flatMap { try? JSONDecoder().decode([DailyDigestReport].self, from: $0) } ?? []
     for record in records.values {
+      // 记忆单独处理：远端更新覆盖本地，远端删除也删本地（按修订号后写为准）。
+      if record.kind == "memory" {
+        if record.deleted {
+          memoriesByID.removeValue(forKey: record.record_id)
+        } else if let payload = record.payload {
+          let memory = try JSONDecoder().decode(AppSyncMemory.self, from: payload).memory()
+          memoriesByID[memory.id] = memory
+        }
+        continue
+      }
       if record.kind == "meal" {
         let previous = previousMeals.first { $0.id.uuidString == record.record_id }
         if record.deleted {
@@ -265,11 +294,6 @@ final class AppSync: ObservableObject {
       if record.kind == "message" {
         let shared = try JSONDecoder().decode(AppSyncMessage.self, from: payload)
         messages[shared.topicID, default: []].append(shared.message)
-      }
-      if record.kind == "memory" {
-        let memory = try JSONDecoder().decode(AppSyncMemory.self, from: payload).memory()
-        // 本机已有的记忆不动（本地扫描负责维护），只补缺失的。
-        if !memories.contains(where: { $0.id == memory.id }) { memories.append(memory) }
       }
       if record.kind == "digest" {
         var report = try JSONDecoder().decode(DailyDigestReport.self, from: payload)
@@ -303,6 +327,7 @@ final class AppSync: ObservableObject {
       }
     }
     if records.values.contains(where: { $0.kind == "memory" }) {
+      let memories = memoriesByID.values.sorted { ($0.day, $0.id) < ($1.day, $1.id) }
       try LocalCache.save(memories, server: activeIdentity, resource: HealthMemoryStore.resource)
     }
     if records.values.contains(where: { $0.kind == "digest" }) {
@@ -312,6 +337,61 @@ final class AppSync: ObservableObject {
     state.baseline = try capture()
     try persist()
     revision += 1
+  }
+
+  private var pendingSyncWork: Task<Void, Never>?
+
+  /// 本地数据改了就记一笔，3 秒后自动同步一次（防抖）；前台打开时本来就会同步一次。
+  func noteLocalChange() {
+    pendingSyncWork?.cancel()
+    pendingSyncWork = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: 3_000_000_000)
+      guard !Task.isCancelled else { return }
+      await self?.synchronize()
+    }
+  }
+
+  /// 恢复备份后调用：丢掉旧基线和游标，下次同步从头重抓、重拉，避免旧数据覆盖新的。
+  func resetForRestore() {
+    state = AppSyncState()
+    activeIdentity = ""
+    needsMaterialization = true
+    try? FileManager.default.removeItem(at: stateURL(ChatTopicStore.identity()))
+    revision += 1
+  }
+
+  /// 校验：把本机各 kind 的 record_id 发给服务端比对，漏的补传、缺的下次重拉。
+  /// 一小时最多跑一次；校验失败不影响同步本身。
+  private func verify(credentials: FNOSWorkoutCredentials) async {
+    let lastKey = "wbAppSyncLastVerify.v1"
+    let last = defaults.double(forKey: lastKey)
+    guard last == 0 || Date().timeIntervalSince1970 - last > 3600 else { return }
+    do {
+      var kinds: [String: [String]] = [:]
+      for record in effective().values {
+        kinds[record.kind, default: []].append(record.record_id)
+      }
+      guard !kinds.isEmpty else { return }
+      let request = AppSyncVerifyRequest(device_id: deviceID, kinds: kinds)
+      var httpRequest = try credentials.client.makeRequest("/api/v1/app-sync/verify", method: "POST", body: encode(request))
+      credentials.authorize(&httpRequest)
+      let (data, response) = try await URLSession.shared.data(for: httpRequest, delegate: RejectHTTPRedirects())
+      guard (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+      let reply = try JSONDecoder().decode(AppSyncVerifyResponse.self, from: data)
+      defaults.set(Date().timeIntervalSince1970, forKey: lastKey)
+      // 服务端没有的：本机重传（base_revision 0，服务端按新记录收）。
+      for entry in reply.server_missing {
+        let key = entry.kind + "|" + entry.record_id
+        guard let record = effective()[key], !state.pending.contains(where: { $0.key == key }) else { continue }
+        state.pending.append(AppSyncMutation(kind: entry.kind, record_id: entry.record_id,
+          base_revision: 0, deleted: record.deleted, payload: record.payload))
+      }
+      // 本机没有的：游标清零，下次交换从头重拉（accept 按修订号幂等）。
+      if !reply.client_missing.isEmpty { state.cursor = nil }
+      if !reply.server_missing.isEmpty || !reply.client_missing.isEmpty { try persist() }
+    } catch {
+      // 校验失败不阻塞同步，下次再试。
+    }
   }
 
   func synchronize() async {
@@ -324,6 +404,7 @@ final class AppSync: ObservableObject {
         credentials.userID != nil else { return }
       let identity = activeIdentity
       try checkpoint()
+      var completed = false
       for _ in 0..<32 {
         try Task.checkCancellation()
         let mutations = Array(state.pending.prefix(16))
@@ -352,15 +433,23 @@ final class AppSync: ObservableObject {
         }
         for record in reply.changes { accept(record) }
         state.cursor = reply.next_cursor
-        // 一次持久化把游标、记录、确认和冲突副本一起提交。
-        try persist()
+        // 先把远端变化落到本地，再持久化游标；中断后游标没推，下次会重拉同一批（幂等）。
         if !reply.outcomes.isEmpty || !reply.changes.isEmpty || needsMaterialization {
           try materialize()
           needsMaterialization = false
+        } else {
+          try persist()
         }
-        if !reply.has_more && state.pending.isEmpty { break }
+        if !reply.has_more && state.pending.isEmpty { completed = true; break }
       }
-      status = state.conflicts.isEmpty ? "账号数据已同步" : "账号数据已同步；并发修改副本已保留"
+      if completed, let credentials = KeychainStore.loadFNOS() {
+        await verify(credentials: credentials)
+      }
+      if completed {
+        status = state.conflicts.isEmpty ? "账号数据已同步" : "账号数据已同步；并发修改副本已保留"
+      } else {
+        status = "账号同步未完成，仍有 \(state.pending.count) 条待传，下次打开再续"
+      }
     } catch {
       status = "账号同步待重试：\(error.localizedDescription)"
     }

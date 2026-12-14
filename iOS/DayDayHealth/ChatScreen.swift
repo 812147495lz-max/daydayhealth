@@ -790,6 +790,7 @@ struct ChatScreen: View {
   private func saveTopics() {
     ChatTopicStore.save(ChatTopicIndex(selectedID: activeTopicID, topics: topics),
       for: topicIdentity)
+    AppSync.shared.noteLocalChange()
   }
 
   private func recordMessage(_ text: String) {

@@ -55,6 +55,7 @@ final class HealthStore: ObservableObject {
     }
     try writeMeals(current)
     clearMealCompletion(for: affectedDates)
+    AppSync.shared.noteLocalChange()
     return meal.id
   }
 
@@ -74,6 +75,7 @@ final class HealthStore: ObservableObject {
     }
     try writeMeals(current)
     clearMealCompletion(for: [meal.date])
+    AppSync.shared.noteLocalChange()
   }
 
   private func clearMealCompletion(for dates: [Date]) {

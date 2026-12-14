@@ -335,6 +335,8 @@ private struct ChunkedUploadChunkResponse: Decodable {
       }
       try assertCurrent(credentials)
       try archive.restore(account: account, identity: identity, source: data)
+      // 本地数据被备份整体替换：同步基线和游标一起重建，避免旧数据覆盖新的。
+      AppSync.shared.resetForRestore()
       owner = account
       lastSuccess = Date().timeIntervalSince1970
       revision += 1

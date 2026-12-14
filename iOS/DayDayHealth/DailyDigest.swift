@@ -446,7 +446,7 @@ final class DailyDigest: ObservableObject {
       if enabled { await notify(existing, window: window, identity: identity, revision: currentRevision) }
       return
     }
-    guard manual || (Date() >= schedule.preparation(on: window.today) && Date() >= retryAfter) else { return }
+    guard enabled && (manual || (Date() >= schedule.preparation(on: window.today) && Date() >= retryAfter)) else { return }
     guard let model = store.directModel else {
       status = "请先配置 AI 模型。"
       return

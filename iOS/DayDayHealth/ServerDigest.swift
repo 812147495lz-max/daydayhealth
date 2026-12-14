@@ -247,12 +247,22 @@ enum ServerDigestClient {
 @MainActor
 final class BackgroundKeyUploader: ObservableObject {
   static let shared = BackgroundKeyUploader()
-  private let pendingKey = "wbBackgroundKeyPending"
+  /// 待上传标记按账号隔离（跟 Key 本身一样）；切账号不会把上一个账号的待上传带过来。
+  private var pendingKey: String {
+    "wbBackgroundKeyPending." + LocalCache.namespace(ChatTopicStore.identity())
+  }
   private var inFlight = false
   private init() {}
 
   var hasPending: Bool {
-    UserDefaults.standard.bool(forKey: pendingKey)
+    if UserDefaults.standard.bool(forKey: pendingKey) { return true }
+    // 老版本迁移：单个标记没有账号后缀，算到当前账号名下，迁完删掉旧标记。
+    if UserDefaults.standard.bool(forKey: "wbBackgroundKeyPending") {
+      UserDefaults.standard.set(true, forKey: pendingKey)
+      UserDefaults.standard.removeObject(forKey: "wbBackgroundKeyPending")
+      return true
+    }
+    return false
   }
 
   /// 保存模型后调用：记下待同步并立即尝试一次。失败不抛错，留待下次前台重试。
