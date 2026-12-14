@@ -148,7 +148,14 @@ actor AppleHealthArchiveReader {
       nextType = (nextType + 1) % types.count
       guard !finished.contains(type.identifier) else { continue }
       do {
-        let more = try await collectPage(type: type, namespace: namespace, key: key)
+        // 高频类型积压大：一轮里连续翻页（上限 10 页），仍受总时限约束，
+        // 轮转游标保证下一轮从下一个类型继续，不饿死其它类型。
+        var more = true
+        var pages = 0
+        while more && pages < 10 && Date() < deadline {
+          more = try await collectPage(type: type, namespace: namespace, key: key)
+          pages += 1
+        }
         if more { result.more = true } else { finished.insert(type.identifier) }
       } catch is CancellationError {
         throw CancellationError()
@@ -169,7 +176,7 @@ actor AppleHealthArchiveReader {
     let anchor = try await queue.anchorData(for: anchorKey).flatMap {
       try NSKeyedUnarchiver.unarchivedObject(ofClass: HKQueryAnchor.self, from: $0)
     }
-    let limit = type is HKSeriesType || type is HKElectrocardiogramType || type is HKClinicalType ? 1 : 100
+    let limit = type is HKSeriesType || type is HKElectrocardiogramType || type is HKClinicalType ? 1 : 500
     let page: ([HKSample], [HKDeletedObject], HKQueryAnchor) = try await withCheckedThrowingContinuation { c in
       let query = HKAnchoredObjectQuery(type: type, predicate: nil, anchor: anchor, limit: limit) {
         _, samples, deleted, next, error in

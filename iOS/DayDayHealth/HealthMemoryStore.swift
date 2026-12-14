@@ -183,6 +183,7 @@ enum HealthMemoryStore {
         text: fullText, kind: "健康数值与活动", sources: sources, sensitive: sensitive))
     }
     try LocalCache.save(items, server: identity, resource: resource)
+    Task { @MainActor in AppSync.shared.noteLocalChange() }
   }
 
   static func refresh(model: DirectModelConfiguration?, identity: String) async {
@@ -279,6 +280,7 @@ enum HealthMemoryStore {
       items = load(identity: identity).filter { !($0.topicID == topic.id && $0.kind == "画像") }
       items.append(profileMemory)
       try LocalCache.save(items, server: identity, resource: resource)
+      Task { @MainActor in AppSync.shared.noteLocalChange() }
     } catch { /* Retrieval continues from sourced records when profile generation is unavailable. */ }
   }
 }

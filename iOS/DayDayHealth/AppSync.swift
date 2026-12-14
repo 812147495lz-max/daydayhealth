@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwiftUI
 
@@ -52,9 +53,21 @@ private struct AppSyncResponse: Decodable {
   let has_more: Bool
 }
 
+private struct AppSyncVerifyRecord: Encodable {
+  let record_id: String
+  let revision: Int
+  let deleted: Bool
+  let hash: String
+}
+
+private struct AppSyncVerifyKind: Encodable {
+  let complete: Bool
+  let records: [AppSyncVerifyRecord]
+}
+
 private struct AppSyncVerifyRequest: Encodable {
   let device_id: String
-  let kinds: [String: [String]]
+  let kinds: [String: AppSyncVerifyKind]
 }
 
 private struct AppSyncVerifyEntry: Decodable {
@@ -62,9 +75,18 @@ private struct AppSyncVerifyEntry: Decodable {
   let record_id: String
 }
 
+private struct AppSyncVerifyMismatch: Decodable {
+  let kind: String
+  let record_id: String
+  let server_revision: Int
+  let server_deleted: Bool?
+}
+
 private struct AppSyncVerifyResponse: Decodable {
   let server_missing: [AppSyncVerifyEntry]
   let client_missing: [AppSyncVerifyEntry]
+  let content_mismatch: [AppSyncVerifyMismatch]
+  let state_mismatch: [AppSyncVerifyMismatch]
 }
 
 private struct AppSyncConflict: Codable {
@@ -148,6 +170,13 @@ final class AppSync: ObservableObject {
   static let shared = AppSync()
   @Published private(set) var revision = 0
   @Published private(set) var status: String? = nil
+  @Published private(set) var pendingCount = 0
+  @Published private(set) var lastSyncDate: Date? = nil
+  @Published private(set) var verifyMessage: String? = nil
+  private var lastSyncFailed = false
+
+  /// 有待传数据或上次同步失败时，前台定时和后台刷新都应再试。
+  var hasPendingWork: Bool { pendingCount > 0 || lastSyncFailed }
   private var activeIdentity = ""
   private var state = AppSyncState()
   private var running = false
@@ -360,97 +389,226 @@ final class AppSync: ObservableObject {
     revision += 1
   }
 
-  /// 校验：把本机各 kind 的 record_id 发给服务端比对，漏的补传、缺的下次重拉。
-  /// 一小时最多跑一次；校验失败不影响同步本身。
-  private func verify(credentials: FNOSWorkoutCredentials) async {
+  private enum VerifyOutcome {
+    case skipped
+    case clean
+    case repaired
+    case failed
+  }
+
+  /// 已删除会话在备份文件里的名前缀（namespace(cacheKey)），给备份清单
+  /// deleted_topic_ids 用：后端靠它区分主动删除和意外丢失。
+  /// 标准 cacheKey 可由 topic id 推导；旧版 legacyCacheKey 的会话靠删除时
+  /// ChatScreen 记录的精确前缀补齐，两边取并集。
+  func deletedTopicSessionPrefixes() -> [String] {
+    try? activate()
+    var prefixes = Set(UserDefaults.standard.stringArray(forKey: "wbDeletedTopicSessions.v1") ?? [])
+    for record in state.records.values where record.kind == "topic" && record.deleted {
+      for identity in [activeIdentity, ChatTopicStore.deviceIdentity] where !identity.isEmpty {
+        prefixes.insert(LocalCache.namespace("conversation|\(identity)|\(record.record_id)"))
+      }
+    }
+    return prefixes.sorted()
+  }
+
+  /// 校验：把本机各 kind 的记录（id/修订号/删除状态/内容 hash）发给服务端比对，
+  /// 漏的补传、缺的重拉、内容或状态不一致按修订号新的一方修复。
+  /// 自动校验一小时最多跑一次；force 用于手动校验和修复后复检。
+  /// 单请求最多 16000 条：整类打包 complete=true；超大类分片 complete=false
+  /// （分片不查 client_missing，新记录靠交换游标拉取）。
+  /// 有待传的记录不参加校验（还没上服务端），所在类降为分片避免误报缺失。
+  private func verify(credentials: FNOSWorkoutCredentials, force: Bool) async -> VerifyOutcome {
     let lastKey = "wbAppSyncLastVerify.v1"
     let last = defaults.double(forKey: lastKey)
-    guard last == 0 || Date().timeIntervalSince1970 - last > 3600 else { return }
-    do {
-      var kinds: [String: [String]] = [:]
-      for record in effective().values {
-        kinds[record.kind, default: []].append(record.record_id)
+    guard force || last == 0 || Date().timeIntervalSince1970 - last > 3600 else { return .skipped }
+    let pendingKeys = Set(state.pending.map(\.key))
+    var byKind: [String: [AppSyncVerifyRecord]] = [:]
+    var incompleteKinds: Set<String> = []
+    for record in effective().values {
+      if pendingKeys.contains(record.key) {
+        incompleteKinds.insert(record.kind)
+        continue
       }
-      guard !kinds.isEmpty else { return }
-      let request = AppSyncVerifyRequest(device_id: deviceID, kinds: kinds)
-      var httpRequest = try credentials.client.makeRequest("/api/v1/app-sync/verify", method: "POST", body: encode(request))
+      let hash = record.deleted ? "" : SHA256.hash(data: record.payload ?? Data())
+        .map { String(format: "%02x", $0) }.joined()
+      byKind[record.kind, default: []].append(AppSyncVerifyRecord(
+        record_id: record.record_id, revision: record.revision,
+        deleted: record.deleted, hash: hash))
+    }
+    guard !byKind.isEmpty else { return .skipped }
+    // 打包请求：整类优先，超大类分片。
+    var requests: [[String: AppSyncVerifyKind]] = []
+    var current: [String: AppSyncVerifyKind] = [:]
+    var currentCount = 0
+    for (kind, records) in byKind {
+      if records.count > 16000 {
+        if !current.isEmpty { requests.append(current); current = [:]; currentCount = 0 }
+        var offset = 0
+        while offset < records.count {
+          let shard = Array(records[offset..<min(offset + 16000, records.count)])
+          requests.append([kind: AppSyncVerifyKind(complete: false, records: shard)])
+          offset += shard.count
+        }
+        continue
+      }
+      if currentCount + records.count > 16000 {
+        requests.append(current); current = [:]; currentCount = 0
+      }
+      current[kind] = AppSyncVerifyKind(complete: !incompleteKinds.contains(kind), records: records)
+      currentCount += records.count
+    }
+    if !current.isEmpty { requests.append(current) }
+
+    var queued = 0
+    var pullNeeded = false
+    var failed = false
+    for kinds in requests {
+      do {
+        let request = AppSyncVerifyRequest(device_id: deviceID, kinds: kinds)
+        var httpRequest = try credentials.client.makeRequest("/api/v1/app-sync/verify", method: "POST", body: encode(request))
+        credentials.authorize(&httpRequest)
+        let (data, response) = try await URLSession.shared.data(for: httpRequest, delegate: RejectHTTPRedirects())
+        let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard httpStatus == 200 else { failed = true; continue }
+        let reply = try JSONDecoder().decode(AppSyncVerifyResponse.self, from: data)
+        // 服务端没有的：本机重传（base_revision 0，服务端按新记录收）。
+        for entry in reply.server_missing {
+          let key = entry.kind + "|" + entry.record_id
+          guard let record = effective()[key], !state.pending.contains(where: { $0.key == key }) else { continue }
+          state.pending.append(AppSyncMutation(kind: entry.kind, record_id: entry.record_id,
+            base_revision: 0, deleted: record.deleted, payload: record.payload))
+          queued += 1
+        }
+        // 内容/状态不一致：服务端修订号更新就重拉覆盖本机；否则本机版本补传。
+        for entry in reply.content_mismatch + reply.state_mismatch {
+          let key = entry.kind + "|" + entry.record_id
+          guard let record = effective()[key] else { continue }
+          if entry.server_revision > record.revision {
+            pullNeeded = true
+          } else if !state.pending.contains(where: { $0.key == key }) {
+            state.pending.append(AppSyncMutation(kind: entry.kind, record_id: entry.record_id,
+              base_revision: entry.server_revision, deleted: record.deleted, payload: record.payload))
+            queued += 1
+          }
+        }
+        // 本机没有的：游标清零，下一轮交换从头重拉（accept 按修订号幂等）。
+        if !reply.client_missing.isEmpty { pullNeeded = true }
+      } catch {
+        failed = true
+      }
+    }
+    if pullNeeded { state.cursor = nil }
+    if queued > 0 || pullNeeded { try? persist() }
+    pendingCount = state.pending.count
+    if queued > 0 || pullNeeded {
+      verifyMessage = "完整性校验发现差异：补传 \(queued) 条\(pullNeeded ? "、需重拉" : "")\(failed ? "（部分校验请求失败）" : "")"
+      return .repaired
+    }
+    if failed {
+      verifyMessage = "完整性校验失败，稍后自动重试"
+      return .failed
+    }
+    defaults.set(Date().timeIntervalSince1970, forKey: lastKey)
+    verifyMessage = "完整性校验通过"
+    return .clean
+  }
+
+  private enum ExchangeResult {
+    case completed
+    case incomplete
+    case aborted
+  }
+
+  /// 一轮交换：把待传发出去、把远端变化拉回来，直到两边都没有为止（最多 32 轮）。
+  private func exchange(credentials: FNOSWorkoutCredentials, identity: String) async throws -> ExchangeResult {
+    try checkpoint()
+    pendingCount = state.pending.count
+    for _ in 0..<32 {
+      try Task.checkCancellation()
+      let mutations = Array(state.pending.prefix(16))
+      let request = AppSyncRequest(device_id: deviceID, cursor: state.cursor, mutations: mutations)
+      var httpRequest = try credentials.client.makeRequest("/api/v1/app-sync/exchange", method: "POST", body: encode(request))
       credentials.authorize(&httpRequest)
       let (data, response) = try await URLSession.shared.data(for: httpRequest, delegate: RejectHTTPRedirects())
-      guard (response as? HTTPURLResponse)?.statusCode == 200 else { return }
-      let reply = try JSONDecoder().decode(AppSyncVerifyResponse.self, from: data)
-      defaults.set(Date().timeIntervalSince1970, forKey: lastKey)
-      // 服务端没有的：本机重传（base_revision 0，服务端按新记录收）。
-      for entry in reply.server_missing {
-        let key = entry.kind + "|" + entry.record_id
-        guard let record = effective()[key], !state.pending.contains(where: { $0.key == key }) else { continue }
-        state.pending.append(AppSyncMutation(kind: entry.kind, record_id: entry.record_id,
-          base_revision: 0, deleted: record.deleted, payload: record.payload))
+      let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
+      guard httpStatus == 200 else { throw APIClient.APIError.httpStatus(httpStatus) }
+      let reply = try JSONDecoder().decode(AppSyncResponse.self, from: data)
+      guard activeIdentity == identity, ChatTopicStore.identity() == identity,
+        KeychainStore.loadFNOS()?.token == credentials.token else { return .aborted }
+      guard reply.schema_version == 1 else { throw APIClient.APIError.message("账号同步协议版本不匹配。") }
+      // 先把请求挂起期间产生的新改动记下来，再应用远端变化。
+      try checkpoint()
+      for outcome in reply.outcomes {
+        if outcome.status == "conflict",
+           let mutation = mutations.first(where: { $0.mutation_id == outcome.mutation_id }) {
+          state.conflicts.append(AppSyncConflict(local: mutation, remote: outcome.record, date: Date()))
+        }
+        state.pending.removeAll { $0.mutation_id == outcome.mutation_id }
+        accept(outcome.record)
+        for i in state.pending.indices where state.pending[i].key == outcome.record.key {
+          state.pending[i].base_revision = outcome.record.revision
+        }
       }
-      // 本机没有的：游标清零，下次交换从头重拉（accept 按修订号幂等）。
-      if !reply.client_missing.isEmpty { state.cursor = nil }
-      if !reply.server_missing.isEmpty || !reply.client_missing.isEmpty { try persist() }
-    } catch {
-      // 校验失败不阻塞同步，下次再试。
+      for record in reply.changes { accept(record) }
+      state.cursor = reply.next_cursor
+      // 先把远端变化落到本地，再持久化游标；中断后游标没推，下次会重拉同一批（幂等）。
+      if !reply.outcomes.isEmpty || !reply.changes.isEmpty || needsMaterialization {
+        try materialize()
+        needsMaterialization = false
+      } else {
+        try persist()
+      }
+      pendingCount = state.pending.count
+      if !reply.has_more && state.pending.isEmpty { return .completed }
     }
+    return .incomplete
   }
 
   func synchronize() async {
+    await synchronize(forceVerify: false)
+  }
+
+  /// 设置页手动入口：立即同步并强制校验，差异当场补传/重拉并复检。
+  func manualSync() async {
+    await synchronize(forceVerify: true)
+  }
+
+  private func synchronize(forceVerify: Bool) async {
     guard !running else { return }
     running = true
-    defer { running = false }
+    defer {
+      running = false
+      pendingCount = state.pending.count
+    }
     do {
       try activate()
       guard let credentials = KeychainStore.loadFNOS(), credentials.mustChangePassword != true,
         credentials.userID != nil else { return }
       let identity = activeIdentity
-      try checkpoint()
-      var completed = false
-      for _ in 0..<32 {
-        try Task.checkCancellation()
-        let mutations = Array(state.pending.prefix(16))
-        let request = AppSyncRequest(device_id: deviceID, cursor: state.cursor, mutations: mutations)
-        var httpRequest = try credentials.client.makeRequest("/api/v1/app-sync/exchange", method: "POST", body: encode(request))
-        credentials.authorize(&httpRequest)
-        let (data, response) = try await URLSession.shared.data(for: httpRequest, delegate: RejectHTTPRedirects())
-        let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard httpStatus == 200 else { throw APIClient.APIError.httpStatus(httpStatus) }
-        let reply = try JSONDecoder().decode(AppSyncResponse.self, from: data)
-        guard activeIdentity == identity, ChatTopicStore.identity() == identity,
-          KeychainStore.loadFNOS()?.token == credentials.token else { return }
-        guard reply.schema_version == 1 else { throw APIClient.APIError.message("账号同步协议版本不匹配。") }
-        // 先把请求挂起期间产生的新改动记下来，再应用远端变化。
-        try checkpoint()
-        for outcome in reply.outcomes {
-          if outcome.status == "conflict",
-             let mutation = mutations.first(where: { $0.mutation_id == outcome.mutation_id }) {
-            state.conflicts.append(AppSyncConflict(local: mutation, remote: outcome.record, date: Date()))
-          }
-          state.pending.removeAll { $0.mutation_id == outcome.mutation_id }
-          accept(outcome.record)
-          for i in state.pending.indices where state.pending[i].key == outcome.record.key {
-            state.pending[i].base_revision = outcome.record.revision
-          }
+      var result = try await exchange(credentials: credentials, identity: identity)
+      if result == .completed {
+        // 校验发现差异就补传/重拉，再复检一次确认修好（最多两轮校验）。
+        for round in 0..<2 {
+          guard let creds = KeychainStore.loadFNOS() else { break }
+          let outcome = await verify(credentials: creds, force: forceVerify || round > 0)
+          guard case .repaired = outcome else { break }
+          result = try await exchange(credentials: credentials, identity: identity)
+          if result != .completed { break }
         }
-        for record in reply.changes { accept(record) }
-        state.cursor = reply.next_cursor
-        // 先把远端变化落到本地，再持久化游标；中断后游标没推，下次会重拉同一批（幂等）。
-        if !reply.outcomes.isEmpty || !reply.changes.isEmpty || needsMaterialization {
-          try materialize()
-          needsMaterialization = false
-        } else {
-          try persist()
-        }
-        if !reply.has_more && state.pending.isEmpty { completed = true; break }
       }
-      if completed, let credentials = KeychainStore.loadFNOS() {
-        await verify(credentials: credentials)
-      }
-      if completed {
+      pendingCount = state.pending.count
+      if result == .aborted { return }
+      if result == .completed && state.pending.isEmpty {
+        lastSyncDate = Date()
+        lastSyncFailed = false
         status = state.conflicts.isEmpty ? "账号数据已同步" : "账号数据已同步；并发修改副本已保留"
       } else {
-        status = "账号同步未完成，仍有 \(state.pending.count) 条待传，下次打开再续"
+        lastSyncFailed = true
+        status = "账号同步未完成，仍有 \(state.pending.count) 条待传，稍后自动重试"
       }
     } catch {
+      lastSyncFailed = true
+      pendingCount = state.pending.count
       status = "账号同步待重试：\(error.localizedDescription)"
     }
   }

@@ -18,6 +18,8 @@ private struct AppBackupArchive: Codable, Sendable {
   let files: [String: Data]
   let healthQueue: Data?
   let legacyHealthState: [String: Data]?
+  /// 主动删除的会话文件名前缀；后端备份校验靠它区分主动删除与意外丢失。
+  let deleted_topic_ids: [String]?
 
   private static let commonKeys: Set<String> = [
     MealEntry.storageKey, MealGoalSettings.weightKey, MealGoalSettings.lossKey, MealGoalSettings.currentWeightKey,
@@ -98,7 +100,8 @@ private struct AppBackupArchive: Codable, Sendable {
       }
     }
     return Self(version: 1, account: account, preferences: preferences, files: files,
-      healthQueue: healthQueue, legacyHealthState: legacyHealthState)
+      healthQueue: healthQueue, legacyHealthState: legacyHealthState,
+      deleted_topic_ids: AppSync.shared.deletedTopicSessionPrefixes())
   }
 
   /// Only the upload copy is trimmed. Original local caches stay untouched.
@@ -125,7 +128,8 @@ private struct AppBackupArchive: Codable, Sendable {
       }
     }
     return Self(version: version, account: account, preferences: preferences,
-      files: trimmed, healthQueue: healthQueue, legacyHealthState: legacyHealthState)
+      files: trimmed, healthQueue: healthQueue, legacyHealthState: legacyHealthState,
+      deleted_topic_ids: deleted_topic_ids)
   }
 
   /// 恢复是跨文件 + Preferences 的一次提交：先把旧状态落盘到暂存区，

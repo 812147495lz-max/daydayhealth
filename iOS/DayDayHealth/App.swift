@@ -76,9 +76,16 @@ struct DayDayHealthApp: App {
         }
       }
       .task(id: scenePhase) {
-        if scenePhase == .active {
-          await AppSync.shared.synchronize()
-          await backup.automaticBackup()
+        guard scenePhase == .active else { return }
+        await AppSync.shared.synchronize()
+        await backup.automaticBackup()
+        // 前台兜底：有待传或上次失败时每 5 分钟重试一次，不用重开 App；
+        // 后台 Key 待上传也顺带重试。
+        while !Task.isCancelled {
+          do { try await Task.sleep(for: .seconds(300)) } catch { return }
+          guard !Task.isCancelled else { return }
+          if AppSync.shared.hasPendingWork { await AppSync.shared.synchronize() }
+          await BackgroundKeyUploader.shared.retryPendingIfNeeded()
         }
       }
       #if !targetEnvironment(macCatalyst)
@@ -98,10 +105,12 @@ struct DayDayHealthApp: App {
       async let training: Void = store.synchronizeTraining()
       async let meals: Void = store.uploadPendingMeals()
       async let snapshot: Void = backup.automaticBackup()
+      async let account: Void = AppSync.shared.synchronize()
       await store.resumeSynchronization()
       await training
       await meals
       await snapshot
+      await account
       await archive
       await report
       await scheduleWorkoutRefresh()
@@ -115,7 +124,7 @@ struct DayDayHealthApp: App {
     guard store.forcedPasswordCredentials == nil else { return }
     let now = Date()
     let needsSync = healthArchive.enabled || store.healthEnabled || (store.trainingConfigured && !store.workoutAuthRequired)
-      || store.hasPendingMealUploads || backup.isEnabled
+      || store.hasPendingMealUploads || backup.isEnabled || AppSync.shared.hasPendingWork
     let syncDate = needsSync ? now.addingTimeInterval(3600) : nil
     guard let next = [syncDate, digest.nextRefresh(at: now)].compactMap({ $0 }).min() else { return }
     let scheduler = BGTaskScheduler.shared

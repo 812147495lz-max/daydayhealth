@@ -8,6 +8,8 @@ struct SettingsScreen: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.openURL) private var openURL
   @EnvironmentObject private var healthArchive: AppleHealthArchiveSync
+  @ObservedObject private var appSync = AppSync.shared
+  @ObservedObject private var keyUploader = BackgroundKeyUploader.shared
   @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
 
   var body: some View {
@@ -28,7 +30,13 @@ struct SettingsScreen: View {
         NavigationLink {
           ModelSettingsScreen(store: store)
         } label: {
-          Label("AI 模型", systemImage: "sparkles")
+          HStack {
+            Label("AI 模型", systemImage: "sparkles")
+            Spacer()
+            if let keyState = keyUploader.uploadState {
+              Text(keyState).foregroundStyle(.secondary)
+            }
+          }
         }
       }
 
@@ -37,6 +45,25 @@ struct SettingsScreen: View {
           ServerDigestScreen(store: store)
         } label: {
           Label("查看日报", systemImage: "calendar")
+        }
+      }
+
+      Section("账号同步") {
+        if let syncStatus = appSync.status {
+          Text(syncStatus)
+        }
+        if let lastSync = appSync.lastSyncDate {
+          LabeledContent("最近同步",
+            value: lastSync.formatted(date: .omitted, time: .shortened))
+        }
+        if appSync.pendingCount > 0 {
+          LabeledContent("待上传", value: "\(appSync.pendingCount) 条")
+        }
+        if let verifyMessage = appSync.verifyMessage {
+          Text(verifyMessage).font(.footnote).foregroundStyle(.secondary)
+        }
+        Button("立即同步并校验") {
+          Task { await appSync.manualSync() }
         }
       }
 

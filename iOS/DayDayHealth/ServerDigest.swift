@@ -247,6 +247,8 @@ enum ServerDigestClient {
 @MainActor
 final class BackgroundKeyUploader: ObservableObject {
   static let shared = BackgroundKeyUploader()
+  /// 本次打开 App 以来的上传结果，给设置页显示；没尝试过时为 nil（不猜测服务端状态）。
+  @Published private(set) var uploadState: String? = nil
   /// 待上传标记按账号隔离（跟 Key 本身一样）；切账号不会把上一个账号的待上传带过来。
   private var pendingKey: String {
     "wbBackgroundKeyPending." + LocalCache.namespace(ChatTopicStore.identity())
@@ -268,6 +270,7 @@ final class BackgroundKeyUploader: ObservableObject {
   /// 保存模型后调用：记下待同步并立即尝试一次。失败不抛错，留待下次前台重试。
   func sync() async {
     UserDefaults.standard.set(true, forKey: pendingKey)
+    uploadState = "后台 Key 待上传"
     await attemptPending()
   }
 
@@ -283,6 +286,7 @@ final class BackgroundKeyUploader: ObservableObject {
     defer { inFlight = false }
     guard let stored = KeychainStore.loadDirectModel() else {
       UserDefaults.standard.removeObject(forKey: pendingKey)
+      uploadState = nil
       return
     }
     let version = Int(Date().timeIntervalSince1970)
@@ -298,8 +302,10 @@ final class BackgroundKeyUploader: ObservableObject {
         provider: provider, baseURL: DirectModelConfiguration.normalize(stored.baseURL),
         model: stored.model)
       UserDefaults.standard.removeObject(forKey: pendingKey)
+      uploadState = "后台 Key 已同步"
     } catch {
-      // 失败保留待同步，下次前台再试。
+      // 失败保留待同步，下次前台再试；状态显示出来，不再静默。
+      uploadState = "后台 Key 上传失败，稍后自动重试"
     }
   }
 }

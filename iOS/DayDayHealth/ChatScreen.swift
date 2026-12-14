@@ -821,6 +821,14 @@ struct ChatScreen: View {
       responseTask?.cancel()
       responseTask = nil
     }
+    // 记下被删会话在备份里的文件名前缀，备份清单靠它向后端证明是主动删除。
+    let deletedPrefix = LocalCache.namespace(
+      ChatTopicStore.cacheKey(for: target, identity: topicIdentity))
+    var deletedPrefixes = UserDefaults.standard.stringArray(forKey: "wbDeletedTopicSessions.v1") ?? []
+    if !deletedPrefixes.contains(deletedPrefix) {
+      deletedPrefixes.append(deletedPrefix)
+      UserDefaults.standard.set(deletedPrefixes, forKey: "wbDeletedTopicSessions.v1")
+    }
     try? LocalCache.remove(server: ChatTopicStore.cacheKey(for: target, identity: topicIdentity),
       resource: ConversationLine.resource)
     try? LocalCache.remove(server: ChatTopicStore.cacheKey(for: target, identity: topicIdentity),

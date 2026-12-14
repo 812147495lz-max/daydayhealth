@@ -633,7 +633,7 @@ final class HealthStore: ObservableObject {
 
   func syncHealth(manual: Bool = false) async {
     #if !targetEnvironment(macCatalyst)
-    guard (manual || UserDefaults.standard.bool(forKey: "wbHealthEnabled")), !syncingHealth, forcedPasswordCredentials == nil else {
+    guard (manual || healthEnabled), !syncingHealth, forcedPasswordCredentials == nil else {
       return
     }
     syncingHealth = true
