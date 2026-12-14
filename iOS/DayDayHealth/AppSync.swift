@@ -158,9 +158,16 @@ private struct AppSyncMemory: Codable {
     id = memory.id; topicID = memory.topicID; day = memory.day; kind = memory.kind
     text = memory.text; sources = memory.sources; sensitive = memory.sensitive
   }
-  func memory() -> HealthMemory {
-    HealthMemory(id: id, topicID: topicID, day: day, kind: kind, text: text,
-      sources: sources, sensitive: sensitive, vector: [], embedding: "")
+  /// 文本没变就保留本地已算好的向量（向量不上 NAS，同步覆盖时别清掉）；
+  /// 文本变了或本地没有向量时留空，由后台重建补齐。
+  func memory(previous: HealthMemory? = nil) -> HealthMemory {
+    let reusable = previous.map {
+      $0.id == id && $0.text == text && !$0.vector.isEmpty && !$0.embedding.isEmpty
+    } ?? false
+    return HealthMemory(id: id, topicID: topicID, day: day, kind: kind, text: text,
+      sources: sources, sensitive: sensitive,
+      vector: reusable ? (previous?.vector ?? []) : [],
+      embedding: reusable ? (previous?.embedding ?? "") : "")
   }
 }
 
@@ -295,8 +302,8 @@ final class AppSync: ObservableObject {
         if record.deleted {
           memoriesByID.removeValue(forKey: record.record_id)
         } else if let payload = record.payload {
-          let memory = try JSONDecoder().decode(AppSyncMemory.self, from: payload).memory()
-          memoriesByID[memory.id] = memory
+          let incoming = try JSONDecoder().decode(AppSyncMemory.self, from: payload)
+          memoriesByID[incoming.id] = incoming.memory(previous: memoriesByID[incoming.id])
         }
         continue
       }
@@ -358,6 +365,13 @@ final class AppSync: ObservableObject {
     if records.values.contains(where: { $0.kind == "memory" }) {
       let memories = memoriesByID.values.sorted { ($0.day, $0.id) < ($1.day, $1.id) }
       try LocalCache.save(memories, server: activeIdentity, resource: HealthMemoryStore.resource)
+      // 新增/文本变更的记忆向量是空的，后台补齐，不阻塞同步。
+      if memories.contains(where: { $0.vector.isEmpty || $0.embedding.isEmpty }) {
+        let identity = activeIdentity
+        Task.detached(priority: .utility) {
+          HealthMemoryStore.rebuildMissingVectors(identity: identity)
+        }
+      }
     }
     if records.values.contains(where: { $0.kind == "digest" }) {
       defaults.set(try encode(reports.sorted { $0.date > $1.date }), forKey: digestKey)
@@ -394,6 +408,36 @@ final class AppSync: ObservableObject {
     case clean
     case repaired
     case failed
+  }
+
+  /// 同步请求发送：body ≥4KB 且 gzip 能省 10% 以上时压缩（复用备份的 Level 3）。
+  /// 后端还没支持解压时（400/415/422）自动用原始 JSON 重发一次，
+  /// 前后端部署顺序不敏感；协议、游标、校验字段全部不变。
+  private func sendSync(path: String, body: Data,
+                        credentials: FNOSWorkoutCredentials) async throws -> (Data, HTTPURLResponse?) {
+    let compressed: Data? = await Task.detached(priority: .utility) {
+      guard body.count >= 4096, body.count <= 32 * 1024 * 1024,
+            let gzip = AppBackup.gzip(body),
+            gzip.count <= 8 * 1024 * 1024,
+            gzip.count * 10 < body.count * 9 else { return nil }
+      return gzip
+    }.value
+    func attempt(_ payload: Data, gzipped: Bool) async throws -> (Data, HTTPURLResponse?) {
+      var request = try credentials.client.makeRequest(path, method: "POST", body: payload)
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      if gzipped { request.setValue("gzip", forHTTPHeaderField: "Content-Encoding") }
+      credentials.authorize(&request)
+      let (data, response) = try await URLSession.shared.data(for: request, delegate: RejectHTTPRedirects())
+      return (data, response as? HTTPURLResponse)
+    }
+    if let compressed {
+      let (data, response) = try await attempt(compressed, gzipped: true)
+      if let status = response?.statusCode, [400, 415, 422].contains(status) {
+        return try await attempt(body, gzipped: false)
+      }
+      return (data, response)
+    }
+    return try await attempt(body, gzipped: false)
   }
 
   /// 已删除会话在备份文件里的名前缀（namespace(cacheKey)），给备份清单
@@ -465,10 +509,9 @@ final class AppSync: ObservableObject {
     for kinds in requests {
       do {
         let request = AppSyncVerifyRequest(device_id: deviceID, kinds: kinds)
-        var httpRequest = try credentials.client.makeRequest("/api/v1/app-sync/verify", method: "POST", body: encode(request))
-        credentials.authorize(&httpRequest)
-        let (data, response) = try await URLSession.shared.data(for: httpRequest, delegate: RejectHTTPRedirects())
-        let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let (data, response) = try await sendSync(
+          path: "/api/v1/app-sync/verify", body: encode(request), credentials: credentials)
+        let httpStatus = response?.statusCode ?? 0
         guard httpStatus == 200 else { failed = true; continue }
         let reply = try JSONDecoder().decode(AppSyncVerifyResponse.self, from: data)
         // 服务端没有的：本机重传（base_revision 0，服务端按新记录收）。
@@ -527,10 +570,9 @@ final class AppSync: ObservableObject {
       try Task.checkCancellation()
       let mutations = Array(state.pending.prefix(16))
       let request = AppSyncRequest(device_id: deviceID, cursor: state.cursor, mutations: mutations)
-      var httpRequest = try credentials.client.makeRequest("/api/v1/app-sync/exchange", method: "POST", body: encode(request))
-      credentials.authorize(&httpRequest)
-      let (data, response) = try await URLSession.shared.data(for: httpRequest, delegate: RejectHTTPRedirects())
-      let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
+      let (data, response) = try await sendSync(
+        path: "/api/v1/app-sync/exchange", body: encode(request), credentials: credentials)
+      let httpStatus = response?.statusCode ?? 0
       guard httpStatus == 200 else { throw APIClient.APIError.httpStatus(httpStatus) }
       let reply = try JSONDecoder().decode(AppSyncResponse.self, from: data)
       guard activeIdentity == identity, ChatTopicStore.identity() == identity,

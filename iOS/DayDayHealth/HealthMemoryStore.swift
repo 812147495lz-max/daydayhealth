@@ -122,7 +122,7 @@ enum HealthMemoryStore {
     for item in eligible {
       let sameModel = item.embedding == queryVector.model
         && !item.vector.isEmpty && item.vector.count == queryVector.values.count
-      let comparable = sameModel ? item.vector : lexicalVector(item.text)
+      let comparable = sameModel ? item.vector : cachedLexicalVector(id: item.id, text: item.text)
       let queryValues = sameModel ? queryVector.values : lexicalQuery
       var score = 0.0
       if comparable.count == queryValues.count {
@@ -144,6 +144,52 @@ enum HealthMemoryStore {
       chosen.append(item)
     }
     return chosen.map { "[\($0.day) · \($0.kind)] \($0.text)" }.joined(separator: "\n")
+  }
+
+  /// 字符向量的内存缓存：模型不匹配时 context() 每条记忆都要现算，
+  /// 按 id+文本哈希缓存，容量上限 512 条，满了整体清空。
+  nonisolated private static let lexicalCacheLock = NSLock()
+  nonisolated(unsafe) private static var lexicalCache: [String: [Double]] = [:]
+
+  nonisolated private static func cachedLexicalVector(id: String, text: String) -> [Double] {
+    let key = id + "|" + SHA256.hash(data: Data(text.utf8))
+      .map { String(format: "%02x", $0) }.joined()
+    lexicalCacheLock.lock()
+    if let hit = lexicalCache[key] {
+      lexicalCacheLock.unlock()
+      return hit
+    }
+    lexicalCacheLock.unlock()
+    let values = lexicalVector(text)
+    lexicalCacheLock.lock()
+    if lexicalCache.count >= 512 { lexicalCache.removeAll() }
+    lexicalCache[key] = values
+    lexicalCacheLock.unlock()
+    return values
+  }
+
+  /// 后台补齐缺失向量（远端新增/文本变更的记忆同步下来时向量为空）。
+  /// 写回前逐条核对 id+文本仍一致且向量仍为空，避免覆盖期间被改掉的记忆。
+  nonisolated static func rebuildMissingVectors(identity: String) {
+    let missing = load(identity: identity).filter { $0.vector.isEmpty || $0.embedding.isEmpty }
+    guard !missing.isEmpty else { return }
+    var computed: [String: (text: String, values: [Double], model: String)] = [:]
+    for item in missing {
+      let embedding = vector(item.text)
+      computed[item.id] = (item.text, embedding.values, embedding.model)
+    }
+    var current = load(identity: identity)
+    var changed = false
+    for index in current.indices {
+      let item = current[index]
+      guard let fix = computed[item.id], item.text == fix.text,
+            item.vector.isEmpty || item.embedding.isEmpty else { continue }
+      current[index] = HealthMemory(id: item.id, topicID: item.topicID, day: item.day,
+        kind: item.kind, text: item.text, sources: item.sources, sensitive: item.sensitive,
+        vector: fix.values, embedding: fix.model)
+      changed = true
+    }
+    if changed { try? LocalCache.save(current, server: identity, resource: resource) }
   }
 
   static func remove(topicID: String, identity: String) {
